@@ -337,14 +337,17 @@ button:disabled {
   white-space: nowrap;
 }
 
-/* У legend внешние отступы работают иначе, чем у заголовка, поэтому отступ сверху держит сам fieldset. */
-fieldset {
-  margin-top: var(--s5);
+/* Заголовок раздела с действием справа: кнопка выше строки заголовка, поэтому отступы у строки свои. */
+.section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s3);
+  margin: var(--s4) 0 var(--s1) var(--s1);
 }
 
-legend.section-title {
+.section-head .section-title {
   margin: 0;
-  padding: 0 var(--s1) var(--s2);
 }
 
 .section-title {
@@ -470,6 +473,20 @@ legend.section-title {
   width: 100%;
 }
 
+/* Второстепенное действие в заголовке раздела. */
+.btn--compact {
+  min-height: 40px;
+  padding: 0 var(--s3);
+  border-radius: var(--r-s);
+  font-size: 14px;
+  gap: 6px;
+}
+
+.btn--compact .icon {
+  width: 18px;
+  height: 18px;
+}
+
 .btn--grow {
   flex: 1;
   min-width: 0;
@@ -514,6 +531,13 @@ legend.section-title {
   border-radius: var(--r-m);
   background: var(--surface);
   font-size: 16px;
+}
+
+.input--area {
+  display: block;
+  padding: var(--s3) 14px;
+  line-height: 1.4;
+  resize: none;
 }
 
 .input--link {

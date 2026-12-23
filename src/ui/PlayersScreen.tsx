@@ -108,6 +108,14 @@ function AddPlayerForm() {
           autoCapitalize="words"
           autoComplete="off"
           enterKeyHint="done"
+          // Поле однострочное и склеило бы вставленный список в одно имя, поэтому имена встают через запятую.
+          onPaste={(event) => {
+            const pasted = parseNames(event.clipboardData.getData("text"));
+            if (pasted.length < 2) return;
+            event.preventDefault();
+            setText([...names, ...pasted].join(", "));
+            setError("");
+          }}
           aria-invalid={error !== ""}
           aria-describedby={error ? "add-player-error" : undefined}
         />

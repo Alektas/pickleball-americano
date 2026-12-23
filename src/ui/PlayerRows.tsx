@@ -1,8 +1,9 @@
-import { type ClipboardEvent, type KeyboardEvent, useRef } from "react";
+import { type ClipboardEvent, type KeyboardEvent, useId, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { DEFAULT_RATING } from "../domain/rating";
 import { parseNames } from "../domain/tournament";
 import { Icon } from "./Icon";
+import { NameListDialog } from "./NameListDialog";
 import { type RatingBook, knownRating } from "./rating-book";
 import { RatingInput } from "./RatingInput";
 
@@ -34,12 +35,25 @@ interface PlayerRowsProps {
   onChange(rows: PlayerRow[]): void;
 }
 
+/** Текст из буфера обмена. Пустая строка, если браузер не дал его прочитать: тогда список вставляют в окно руками. */
+async function clipboardText(): Promise<string> {
+  try {
+    return await navigator.clipboard.readText();
+  } catch {
+    return "";
+  }
+}
+
 /** Список игроков по одному полю на имя: клавиша ввода переводит к следующему полю и создаёт его, если оно последнее. */
 export function PlayerRows({ rows, ratingUse, book, duplicates, onChange }: PlayerRowsProps) {
   const showRatings = ratingUse !== null;
   const inputs = useRef(new Map<number, HTMLInputElement>());
   const removers = useRef(new Map<number, HTMLButtonElement>());
-  const filled = rows.filter((row) => row.name.trim() !== "").length;
+  // Текст окна «Список игроков»; null — окно закрыто.
+  const [pasting, setPasting] = useState<string | null>(null);
+  const headingId = useId();
+  const named = rows.filter((row) => row.name.trim() !== "");
+  const filled = named.length;
   const taken = new Set(duplicates.map((name) => name.toLowerCase()));
 
   /** Сразу перерисовывает список, чтобы фокус перешёл в новое поле, пока клавиатура телефона открыта. */
@@ -96,11 +110,23 @@ export function PlayerRows({ rows, ratingUse, book, duplicates, onChange }: Play
     );
   }
 
+  /** Имена из окна встают после вписанных, а пустые поля уходят: их заменяет кнопка «Добавить игрока». */
+  function addNames(names: string[]) {
+    onChange([...named, ...names.map((name) => newRow(name))]);
+    setPasting(null);
+  }
+
   return (
-    <fieldset>
-      <legend className="section-title">
-        Игроки{filled > 0 && <span className="section-title__count">{filled}</span>}
-      </legend>
+    <div className="player-rows" role="group" aria-labelledby={headingId}>
+      <div className="section-head">
+        <h2 className="section-title" id={headingId}>
+          Игроки{filled > 0 && <span className="section-title__count">{filled}</span>}
+        </h2>
+        <button type="button" className="btn btn--compact" onClick={async () => setPasting(await clipboardText())}>
+          <Icon name="list" />
+          Вставить список
+        </button>
+      </div>
       {showRatings && (
         <p className="hint hint--lead">
           Рейтинг — уровень игрока по шкале DUPR: у новичка около 2,50, у среднего игрока 3,50, у сильного 4,50 и
@@ -175,6 +201,14 @@ export function PlayerRows({ rows, ratingUse, book, duplicates, onChange }: Play
       {showRatings && (
         <p className="hint">Рейтинг уточняется после каждого матча и запоминается на этом устройстве.</p>
       )}
-    </fieldset>
+      {pasting !== null && (
+        <NameListDialog
+          initial={pasting}
+          existing={named.map((row) => row.name.trim())}
+          onAdd={addNames}
+          onClose={() => setPasting(null)}
+        />
+      )}
+    </div>
   );
 }

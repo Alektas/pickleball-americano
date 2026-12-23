@@ -373,6 +373,21 @@ export function parseNames(text: string): string[] {
     .filter((name) => name.length > 0);
 }
 
+/**
+ * Делит имена из вставленного списка на новые и повторные. Повторное имя — то, что уже есть среди `existing`
+ * или встретилось в самом списке раньше; регистр букв не учитывается.
+ */
+export function splitNewNames(text: string, existing: string[]): { fresh: string[]; repeated: string[] } {
+  const seen = new Set(existing.map((name) => name.toLowerCase()));
+  const fresh: string[] = [];
+  const repeated: string[] = [];
+  for (const name of parseNames(text)) {
+    (seen.has(name.toLowerCase()) ? repeated : fresh).push(name);
+    seen.add(name.toLowerCase());
+  }
+  return { fresh, repeated };
+}
+
 /** Имена, которые встречаются больше одного раза без учёта регистра. */
 export function duplicateNames(names: string[]): string[] {
   const seen = new Map<string, number>();

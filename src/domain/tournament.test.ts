@@ -12,6 +12,7 @@ import {
   defaultRound,
   duplicateNames,
   parseNames,
+  splitNewNames,
   removePlayer,
   reshuffleRound,
   resizeCourts,
@@ -418,6 +419,17 @@ describe("разбор имён", () => {
       "Дима",
       "Егор",
     ]);
+  });
+
+  it("из вставленного списка берутся только имена, которых ещё нет", () => {
+    expect(splitNewNames("1. Аня\n2. борис\nВика\nаня", ["Борис", "Гена"])).toEqual({
+      fresh: ["Аня", "Вика"],
+      repeated: ["борис", "аня"],
+    });
+  });
+
+  it("текст без имён ничего не добавляет", () => {
+    expect(splitNewNames(" \n, ;\n", ["Борис"])).toEqual({ fresh: [], repeated: [] });
   });
 
   it("находит повторы без учёта регистра", () => {
