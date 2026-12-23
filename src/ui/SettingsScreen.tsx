@@ -4,6 +4,7 @@ import { openRounds, resizeCourts, seatResting, updateSettings } from "../domain
 import { arrivalNote, plural, useApp } from "./app-context";
 import { Confirm, Dialog } from "./Dialog";
 import { Icon } from "./Icon";
+import { type QrImage, qrImage } from "./qr";
 import { formats } from "./Setup";
 
 const MAX_COURTS = 20;
@@ -102,7 +103,10 @@ function CourtsFields() {
 function ShareSection() {
   const { tournament, say } = useApp();
   const [link, setLink] = useState<string | null>(null);
+  const [code, setCode] = useState<QrImage | null>(null);
   const field = useRef<HTMLInputElement>(null);
+
+  const shareUrl = async () => `${location.origin}${location.pathname}#t=${await encodeShare(tournament)}`;
 
   /** Запасной путь для браузеров без доступа к буферу обмена: копируется выделенный текст поля. */
   async function copy(url: string) {
@@ -120,7 +124,7 @@ function ShareSection() {
   }
 
   async function share() {
-    const url = `${location.origin}${location.pathname}#t=${await encodeShare(tournament)}`;
+    const url = await shareUrl();
     if (typeof navigator.share === "function") {
       try {
         await navigator.share({ title: tournament.name, url });
@@ -137,18 +141,29 @@ function ShareSection() {
     }
   }
 
+  async function showCode() {
+    const image = qrImage(await shareUrl());
+    if (image) setCode(image);
+    else say("Турнир слишком большой для QR-кода. Отправьте игрокам ссылку.");
+  }
+
   return (
     <>
       <h3 className="section-title">Ссылка для игроков</h3>
       <div className="card">
         <div className="row row--stack">
           <p className="row__text">
-            По ссылке открывается копия турнира на этот момент: раунды, пары и таблица видны, но менять их нельзя. Счёт
-            в копии сам не обновляется: чтобы показать свежие результаты, отправьте ссылку заново.
+            По ссылке или QR-коду открывается копия турнира на этот момент: раунды, пары и таблица видны, но менять их
+            нельзя. Счёт в копии сам не обновляется: чтобы показать свежие результаты, отправьте ссылку или покажите
+            код заново.
           </p>
           <button type="button" className="btn" onClick={share}>
             <Icon name="share" />
             Поделиться ссылкой
+          </button>
+          <button type="button" className="btn" onClick={showCode}>
+            <Icon name="qr" />
+            Показать QR-код
           </button>
         </div>
       </div>
@@ -167,6 +182,25 @@ function ShareSection() {
               Скопировать ссылку
             </button>
           </div>
+        </Dialog>
+      )}
+      {code && (
+        <Dialog
+          title="QR-код турнира"
+          note="Наведите на код камеру другого телефона: откроется копия турнира на этот момент."
+          onClose={() => setCode(null)}
+        >
+          {/* Код чёрный на белом в обеих темах: светлый код на тёмном фоне читают не все сканеры. */}
+          <svg
+            className="qr"
+            viewBox={`0 0 ${code.size} ${code.size}`}
+            role="img"
+            aria-label="QR-код со ссылкой на турнир"
+            shapeRendering="crispEdges"
+          >
+            <rect width={code.size} height={code.size} fill="#fff" />
+            <path d={code.path} fill="#000" />
+          </svg>
         </Dialog>
       )}
     </>

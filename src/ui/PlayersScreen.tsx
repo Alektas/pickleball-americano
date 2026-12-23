@@ -1,6 +1,6 @@
 import { type FormEvent, useState } from "react";
 import { matchPlayers } from "../domain/history";
-import { DEFAULT_RATING, currentRatings } from "../domain/rating";
+import { DEFAULT_RATING, currentRatings, ratingLog } from "../domain/rating";
 import {
   activatePlayer,
   addPlayers,
@@ -19,6 +19,7 @@ import { arrivalNote, redrawNote, useApp } from "./app-context";
 import { Dialog } from "./Dialog";
 import { Icon } from "./Icon";
 import { knownRating, loadRatings } from "./rating-book";
+import { RatingChange, formatRatingChange } from "./RatingChange";
 import { RatingInput, formatRating } from "./RatingInput";
 import { describeDeactivation } from "./PlayerDialog";
 
@@ -205,7 +206,7 @@ export function PlayersScreen() {
   // Изменения состава отсчитываются от раунда, открытого на вкладке «Раунд»: если это не идущий раунд, об этом говорит плашка.
   const running = defaultRound(tournament);
   const activeCount = tournament.players.filter((player) => player.active).length;
-  const ratings = currentRatings(tournament);
+  const { ratings, changes } = ratingLog(tournament);
 
   function toggle(player: Player) {
     if (!player.active) {
@@ -242,18 +243,22 @@ export function PlayersScreen() {
         <span className="list-head__rating">Рейтинг</span>
         {!readOnly && <span className="list-head__switch">В игре</span>}
       </div>
-      <ul className="card rows players">
+      {/* Пока матчей нет, рейтинг стоит посередине строки; после первого счёта под ним появляется изменение. */}
+      <ul className={changes.size > 0 ? "card rows players players--rated" : "card rows players"}>
         {tournament.players.map((player) => {
           const status = statusOf(tournament, roundIndex, player);
           // Рейтинг с учётом сыгранных матчей: он же запоминается для следующих турниров.
           const rating = formatRating(ratings.get(player.id) ?? player.rating);
+          const change = changes.get(player.id);
           const main = (
             <>
               <span className="player__name">{player.name}</span>
               <span className="player__meta">{status.text}</span>
               <span className="player__rating">{rating}</span>
+              {change !== undefined && <RatingChange value={change} className="player__change" />}
             </>
           );
+          const changeNote = change === undefined ? "" : `, с начала турнира ${formatRatingChange(change)}`;
           return (
             <li className={player.active ? "player" : "player player--out"} data-status={status.kind} key={player.id}>
               {readOnly ? (
@@ -263,7 +268,7 @@ export function PlayersScreen() {
                   <button
                     type="button"
                     className="player__main"
-                    aria-label={`Изменить игрока: ${player.name}, рейтинг ${rating}`}
+                    aria-label={`Изменить игрока: ${player.name}, рейтинг ${rating}${changeNote}`}
                     onClick={() => setEditing(player)}
                   >
                     {main}

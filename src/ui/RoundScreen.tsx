@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { ratingLog } from "../domain/rating";
 import {
   MIN_PLAYERS,
   drawsRoundByRound,
@@ -16,6 +17,7 @@ import { gatheredWord, plural, useApp } from "./app-context";
 import { Confirm } from "./Dialog";
 import { Icon } from "./Icon";
 import { PlayerDialog } from "./PlayerDialog";
+import { RatingChange } from "./RatingChange";
 import { ScoreSheet } from "./ScoreSheet";
 
 type Side = 0 | 1;
@@ -31,12 +33,14 @@ function winnerOf(score: Match["score"]): Side | null {
 
 interface MatchCardProps {
   match: Match;
+  /** Как матч изменил рейтинг каждого игрока; у матча без счёта изменений нет. */
+  ratingChanges: Map<PlayerId, number> | undefined;
   editable: boolean;
   onOpenScore(): void;
   onPickPlayer(id: PlayerId): void;
 }
 
-function MatchCard({ match, editable, onOpenScore, onPickPlayer }: MatchCardProps) {
+function MatchCard({ match, ratingChanges, editable, onOpenScore, onPickPlayer }: MatchCardProps) {
   const { tournament } = useApp();
   const court = courtName(tournament, match.court);
   const winner = winnerOf(match.score);
@@ -51,7 +55,12 @@ function MatchCard({ match, editable, onOpenScore, onPickPlayer }: MatchCardProp
           const player = playerOf(id);
           // Выбывший остаётся в матче без счёта, если раунд пропустили: зачёркнутое имя просит замены.
           const gone = match.score === null && player?.active === false;
-          const className = plClass(player?.name ?? "", `${lineupOpen ? "" : " pl--fixed"}${gone ? " pl--out" : ""}`);
+          const change = ratingChanges?.get(id);
+          const rated = change === undefined ? "" : " pl--rated";
+          const className = plClass(
+            player?.name ?? "",
+            `${lineupOpen ? "" : " pl--fixed"}${gone ? " pl--out" : ""}${rated}`,
+          );
           return lineupOpen ? (
             <button type="button" className={className} key={id} onClick={() => onPickPlayer(id)}>
               <span className="pl__name">{player?.name}</span>
@@ -59,6 +68,12 @@ function MatchCard({ match, editable, onOpenScore, onPickPlayer }: MatchCardProp
           ) : (
             <span className={className} key={id}>
               <span className="pl__name">{player?.name}</span>
+              {change !== undefined && (
+                <span className="pl__change">
+                  <span className="visually-hidden">рейтинг </span>
+                  <RatingChange value={change} className="pl__figure" />
+                </span>
+              )}
             </span>
           );
         })}
@@ -138,6 +153,7 @@ export function RoundScreen({ onOpenPlayers, onOpenTable }: RoundScreenProps) {
   const finished = !mexicano && shown === last && tournament.rounds.every(isRoundDone);
   const scoredMatch = scoring === null ? undefined : round.matches[scoring];
   const nameOf = (id: PlayerId) => tournament.players.find((player) => player.id === id)?.name ?? "";
+  const ratingChanges = useMemo(() => ratingLog(tournament).byMatch, [tournament]);
 
   // Выбранный раунд остаётся на виду, когда раундов больше, чем помещается в ленту.
   useEffect(() => {
@@ -225,6 +241,7 @@ export function RoundScreen({ onOpenPlayers, onOpenTable }: RoundScreenProps) {
             <MatchCard
               key={`${shown}:${match.court}:${match.teams.flat().join("-")}`}
               match={match}
+              ratingChanges={ratingChanges.get(match)}
               editable={editable}
               onOpenScore={() => setScoring(index)}
               onPickPlayer={setPicked}

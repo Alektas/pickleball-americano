@@ -993,6 +993,20 @@ button.pl:active {
   background: none;
 }
 
+/* В сыгранном матче под именем стоит изменение рейтинга игрока за этот матч. */
+.side .pl--rated {
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: center;
+  gap: 1px;
+}
+
+.pl__change {
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.2;
+}
+
 .side--lost .pl {
   color: var(--dim);
   font-weight: 500;
@@ -1210,12 +1224,38 @@ button.scorebox:active {
   font-weight: 600;
 }
 
+/* Знак изменения продублирован цветом: рост зелёный, падение красное, ноль — цвет подписи. */
+.diff--up,
 .standings td.diff--up {
   color: var(--good);
 }
 
+.diff--down,
 .standings td.diff--down {
   color: var(--danger);
+}
+
+.diff--none {
+  color: var(--dim);
+}
+
+/* Строка под таблицей: кто прибавил в рейтинге больше всех. */
+.top-gain {
+  margin-top: var(--s3);
+}
+
+.row__figure {
+  flex: none;
+  font-weight: 700;
+}
+
+/* На экране шириной меньше 360 px числа стоят плотнее: иначе столбцу имени не хватает ширины даже на короткое имя. */
+@media (max-width: 359px) {
+  .standings th,
+  .standings td {
+    padding-left: 3px;
+    padding-right: 3px;
+  }
 }
 
 .standings__row--out .standings__name,
@@ -1336,6 +1376,20 @@ button.player__main:active {
   font-weight: 500;
 }
 
+/* После первого счёта рейтинг встаёт в строку имени, а под ним — его изменение с начала турнира. */
+.players--rated .player__rating {
+  grid-row: 1;
+  align-self: end;
+}
+
+.player__change {
+  grid-column: 2;
+  grid-row: 2;
+  justify-self: end;
+  font-size: 13px;
+  font-weight: 600;
+}
+
 .player__meta {
   grid-column: 1;
   font-size: 13px;
@@ -1433,6 +1487,15 @@ button.player__main:active {
   font-size: 15px;
   line-height: 1.45;
   color: var(--dim);
+}
+
+/* QR-код занимает всю ширину окна: чем крупнее модули, тем увереннее его читает камера. */
+.qr {
+  display: block;
+  width: 100%;
+  max-width: 440px;
+  margin: 0 auto;
+  border-radius: var(--r-s);
 }
 
 .sheet__section {
@@ -1858,6 +1921,11 @@ button.player__main:active {
 
   .round-actions .btn--grow {
     min-width: 240px;
+  }
+
+  /* Кнопка внизу экрана стоит слева, как кнопки раунда: во всю ширину колонки она уходила под сообщение в правом углу. */
+  .screen__footer .btn--wide {
+    width: auto;
   }
 
   .dialog[open] {

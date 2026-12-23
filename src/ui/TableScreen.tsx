@@ -1,8 +1,13 @@
 import { useState } from "react";
+import { topRatingGain } from "../domain/rating";
 import { type SortBy, standings } from "../domain/standings";
 import { useApp } from "./app-context";
+import { RatingChange } from "./RatingChange";
 
 const average = new Intl.NumberFormat("ru", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+/** «Аня», «Аня и Борис», «Аня, Борис и Вика». */
+const listNames = (names: string[]) =>
+  names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} и ${names[names.length - 1]}`;
 const signed = (value: number) => (value > 0 ? `+${value}` : String(value).replace("-", "−"));
 const diffClass = (value: number) => (value > 0 ? "diff--up" : value < 0 ? "diff--down" : undefined);
 
@@ -18,6 +23,7 @@ export function TableScreen() {
   const hasResults = rows.some((row) => row.games > 0);
   // Пока у игроков разное число матчей, сумма очков выше у тех, кто сыграл больше.
   const uneven = new Set(rows.filter((row) => row.player.active).map((row) => row.games)).size > 1;
+  const topGain = topRatingGain(tournament);
 
   return (
     <section className="screen screen--narrow">
@@ -71,6 +77,17 @@ export function TableScreen() {
           </tbody>
         </table>
       </div>
+      {topGain && (
+        <div className="card top-gain">
+          <div className="row">
+            <span className="row__label">
+              {listNames(topGain.players.map((player) => player.name))}
+              <span className="row__note">Наибольший прирост рейтинга за турнир</span>
+            </span>
+            <RatingChange value={topGain.gain} className="row__figure" />
+          </div>
+        </div>
+      )}
       <p className="hint">
         {sortBy === "points"
           ? "Очки — сумма набранного во всех матчах"
