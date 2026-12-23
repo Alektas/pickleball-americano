@@ -1,6 +1,7 @@
 import { byPriority, drawMatches, effectiveGames } from "./draw";
 import { type History, buildHistory, matchPlayers, pairKey } from "./history";
 import { drawMexicanoMatches } from "./mexicano";
+import { currentRatings } from "./rating";
 import { collectTotals } from "./standings";
 import type { Format, Match, Player, PlayerId, Rng, Round, Tournament } from "./types";
 
@@ -14,11 +15,17 @@ export interface NewTournament {
   format: Format;
   courts: string[];
   players: NewPlayer[];
-  /** Сколько раундов американо составить сразу; мексикано всегда начинается с одного. */
+  /** Сколько раундов американо или микса составить сразу; мексикано всегда начинается с одного. */
   rounds: number;
 }
 
 export const MIN_PLAYERS = 4;
+
+/** Раунды составляются по одному: следующий зависит от результатов предыдущих. */
+export const drawsRoundByRound = (format: Format) => format === "mexicano";
+
+/** Рейтинг игрока влияет на состав матчей. */
+export const usesRatings = (format: Format) => format !== "americano";
 
 function touch(tournament: Tournament, changes: Partial<Tournament>): Tournament {
   return { ...tournament, ...changes, rev: tournament.rev + 1 };
@@ -48,10 +55,10 @@ export function isRoundDone(round: Round): boolean {
   return round.matches.length > 0 && round.matches.every((match) => match.score !== null);
 }
 
-/** Раунд, с которого стоит открыть турнир: в мексикано последний, в американо первый несыгранный. */
+/** Раунд, с которого стоит открыть турнир: в мексикано последний, в остальных форматах первый несыгранный. */
 export function defaultRound(tournament: Tournament): number {
   const last = tournament.rounds.length - 1;
-  if (tournament.format === "mexicano") return last;
+  if (drawsRoundByRound(tournament.format)) return last;
   const pending = tournament.rounds.findIndex((round) => !isRoundDone(round));
   return pending === -1 ? last : pending;
 }
@@ -94,7 +101,11 @@ function drawRound(tournament: Tournament, round: number, keep: Match[], rng: Rn
           rng,
           { current: avoid, previous },
         )
-      : drawMatches(history, candidates, courts, rng, { avoidPartners: avoid });
+      : drawMatches(history, candidates, courts, rng, {
+          avoidPartners: avoid,
+          // По рейтингу с учётом сыгранных матчей: он точнее стартового.
+          ratings: tournament.format === "mix" ? currentRatings(tournament) : undefined,
+        });
   return withRound(tournament, round, [...keep, ...drawn]);
 }
 
@@ -123,7 +134,7 @@ export function createTournament(input: NewTournament, rng: Rng): Tournament {
     credit: 0,
     rating: player.rating,
   }));
-  const roundCount = input.format === "mexicano" ? 1 : Math.max(1, input.rounds);
+  const roundCount = drawsRoundByRound(input.format) ? 1 : Math.max(1, input.rounds);
   const empty: Tournament = {
     id: Math.floor(rng() * 36 ** 8).toString(36),
     rev: 0,
@@ -137,7 +148,7 @@ export function createTournament(input: NewTournament, rng: Rng): Tournament {
   return commit(empty, redrawRounds(empty, empty.rounds.map((_, index) => index), rng));
 }
 
-/** Добавляет раунд в конец: американо продолжает перебор пар, мексикано составляет пары по таблице. */
+/** Добавляет раунд в конец: американо и микс продолжают перебор пар, мексикано составляет пары по таблице. */
 export function addRound(tournament: Tournament, rng: Rng): Tournament {
   const extended = { ...tournament, rounds: [...tournament.rounds, { matches: [] }] };
   return commit(tournament, drawRound(extended, extended.rounds.length - 1, [], rng));
@@ -191,10 +202,22 @@ export function addPlayers(tournament: Tournament, added: NewPlayer[], rng: Rng,
   return commit(tournament, redrawRounds({ ...tournament, players }, open, rng));
 }
 
-export function updatePlayer(tournament: Tournament, id: PlayerId, changes: Partial<NewPlayer>): Tournament {
-  return touch(tournament, {
-    players: tournament.players.map((player) => (player.id === id ? { ...player, ...changes } : player)),
-  });
+/**
+ * Меняет имя и стартовый рейтинг игрока. В миксе от рейтинга зависит, какие пары равны,
+ * поэтому после его смены раунды после `current` без счёта составляются заново.
+ */
+export function updatePlayer(
+  tournament: Tournament,
+  id: PlayerId,
+  changes: Partial<NewPlayer>,
+  rng: Rng,
+  current: number,
+): Tournament {
+  const before = tournament.players.find((player) => player.id === id);
+  const players = tournament.players.map((player) => (player.id === id ? { ...player, ...changes } : player));
+  const rerated = changes.rating !== undefined && changes.rating !== before?.rating;
+  if (tournament.format !== "mix" || !rerated) return touch(tournament, { players });
+  return commit(tournament, redrawRounds({ ...tournament, players }, openRounds(tournament, current), rng));
 }
 
 /** Есть ли у игрока матчи с внесённым счётом: такого игрока можно убрать из игры, но не удалить. */

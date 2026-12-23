@@ -12,9 +12,10 @@ import {
   removePlayer,
   seatResting,
   updatePlayer,
+  usesRatings,
 } from "../domain/tournament";
-import type { Player, PlayerId, Tournament } from "../domain/types";
-import { arrivalNote, useApp } from "./app-context";
+import type { Format, Player, PlayerId, Tournament } from "../domain/types";
+import { arrivalNote, redrawNote, useApp } from "./app-context";
 import { Dialog } from "./Dialog";
 import { Icon } from "./Icon";
 import { knownRating, loadRatings } from "./rating-book";
@@ -22,6 +23,13 @@ import { RatingInput, formatRating } from "./RatingInput";
 import { describeDeactivation } from "./PlayerDialog";
 
 const sameName = (x: string, y: string) => x.toLowerCase() === y.toLowerCase();
+
+/** Что стартовый рейтинг значит для жеребьёвки в каждом формате. */
+const ratingEffect: Record<Format, string> = {
+  americano: "В американо на состав пар не влияет, но запоминается для следующих турниров.",
+  mexicano: "Влияет на пары в первых четырёх матчах игрока, дальше их определяют очки.",
+  mix: "По нему подбираются равные пары. После изменения следующие раунды без счёта составляются заново.",
+};
 
 /**
  * Что изменилось для пришедшего: новый матч в открытом раунде или номер раунда, где игрок впервые выйдет на корт.
@@ -54,7 +62,7 @@ function AddPlayerForm() {
   // null — рейтинг не вписан руками: берётся запомненный по имени, а если его нет, средний.
   const [rating, setRating] = useState<number | null>(null);
   const [book] = useState(loadRatings);
-  const withRatings = tournament.format === "mexicano";
+  const withRatings = usesRatings(tournament.format);
   const names = parseNames(text);
   const ratingOf = (name: string) => rating ?? knownRating(book, name) ?? DEFAULT_RATING;
 
@@ -131,7 +139,9 @@ function EditPlayerDialog({ player, onClose }: { player: Player; onClose(): void
     event.preventDefault();
     if (trimmed === "" || taken) return;
     if (trimmed !== player.name || rating !== player.rating) {
-      apply(updatePlayer(tournament, player.id, { name: trimmed, rating }));
+      const next = updatePlayer(tournament, player.id, { name: trimmed, rating }, Math.random, roundIndex);
+      const redrawn = next.rounds !== tournament.rounds ? redrawNote(tournament, roundIndex) : "";
+      apply(next, redrawn ? `${trimmed}: рейтинг изменён.${redrawn}` : undefined);
     }
     onClose();
   }
@@ -156,18 +166,14 @@ function EditPlayerDialog({ player, onClose }: { player: Player; onClose(): void
             </span>
           )}
         </label>
-        {tournament.format === "mexicano" && (
-          <div className="field">
-            <span className="field__label">Рейтинг на старте турнира</span>
-            <div className="field__row">
-              <RatingInput value={rating} label="Рейтинг на старте турнира" onChange={setRating} />
-              {played && <span className="sheet__text">сейчас {formatRating(current)} с учётом сыгранных матчей</span>}
-            </div>
-            <p className="sheet__text">
-              По шкале DUPR, от 2,00 до 8,00. Влияет на пары в первых четырёх матчах игрока, дальше их определяют очки.
-            </p>
+        <div className="field">
+          <span className="field__label">Рейтинг на старте турнира</span>
+          <div className="field__row">
+            <RatingInput value={rating} label="Рейтинг на старте турнира" onChange={setRating} />
+            {played && <span className="sheet__text">сейчас {formatRating(current)} с учётом сыгранных матчей</span>}
           </div>
-        )}
+          <p className="sheet__text">По шкале DUPR, от 2,00 до 8,00. {ratingEffect[tournament.format]}</p>
+        </div>
         <div className="sheet__actions">
           {!played && (
             <button
@@ -199,6 +205,7 @@ export function PlayersScreen() {
   // Изменения состава отсчитываются от раунда, открытого на вкладке «Раунд»: если это не идущий раунд, об этом говорит плашка.
   const running = defaultRound(tournament);
   const activeCount = tournament.players.filter((player) => player.active).length;
+  const ratings = currentRatings(tournament);
 
   function toggle(player: Player) {
     if (!player.active) {
@@ -230,17 +237,21 @@ export function PlayersScreen() {
         </div>
       )}
       {!readOnly && <AddPlayerForm />}
-      <div className="list-head">
-        <span>Игрок</span>
-        {!readOnly && <span>В игре</span>}
+      <div className={readOnly ? "list-head" : "list-head list-head--editable"}>
+        <span className="list-head__name">Игрок</span>
+        <span className="list-head__rating">Рейтинг</span>
+        {!readOnly && <span className="list-head__switch">В игре</span>}
       </div>
       <ul className="card rows players">
         {tournament.players.map((player) => {
           const status = statusOf(tournament, roundIndex, player);
+          // Рейтинг с учётом сыгранных матчей: он же запоминается для следующих турниров.
+          const rating = formatRating(ratings.get(player.id) ?? player.rating);
           const main = (
             <>
               <span className="player__name">{player.name}</span>
               <span className="player__meta">{status.text}</span>
+              <span className="player__rating">{rating}</span>
             </>
           );
           return (
@@ -252,7 +263,7 @@ export function PlayersScreen() {
                   <button
                     type="button"
                     className="player__main"
-                    aria-label={`Изменить игрока: ${player.name}`}
+                    aria-label={`Изменить игрока: ${player.name}, рейтинг ${rating}`}
                     onClick={() => setEditing(player)}
                   >
                     {main}

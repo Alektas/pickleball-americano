@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import {
   MIN_PLAYERS,
+  drawsRoundByRound,
   addMatchFromResting,
   addRound,
   canAddMatchFromResting,
@@ -124,7 +125,7 @@ export function RoundScreen({ onOpenPlayers, onOpenTable }: RoundScreenProps) {
   const [confirmingNext, setConfirmingNext] = useState(false);
   const strip = useRef<HTMLElement>(null);
 
-  const mexicano = tournament.format === "mexicano";
+  const mexicano = drawsRoundByRound(tournament.format);
   const last = tournament.rounds.length - 1;
   const round = tournament.rounds[shown];
   const editable = !readOnly;

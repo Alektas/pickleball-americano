@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { MIN_PLAYERS, type NewTournament, duplicateNames } from "../domain/tournament";
+import { MIN_PLAYERS, type NewTournament, drawsRoundByRound, duplicateNames } from "../domain/tournament";
 import type { Format } from "../domain/types";
 import { plural } from "./app-context";
 import { BallMark, Icon } from "./Icon";
@@ -10,14 +10,28 @@ const MAX_COURTS = 20;
 const MAX_ROUNDS = 40;
 const DEFAULT_ROUNDS = 8;
 
-export const formats: Record<Format, { label: string; hint: string }> = {
+interface FormatInfo {
+  label: string;
+  hint: string;
+  /** Как рейтинг влияет на жеребьёвку; null — рейтинг при создании турнира не спрашивается. */
+  ratingUse: string | null;
+}
+
+export const formats: Record<Format, FormatInfo> = {
   americano: {
     label: "Американо",
     hint: "Напарники меняются каждый раунд, чтобы все сыграли со всеми. Расписание составляется сразу на все раунды.",
+    ratingUse: null,
   },
   mexicano: {
     label: "Мексикано",
     hint: "Каждый раунд составляется по таблице: соседи по очкам играют на одном корте. Первые раунды учитывают рейтинг игроков.",
+    ratingUse: "По нему составляются первые раунды.",
+  },
+  mix: {
+    label: "Микс",
+    hint: "Напарники меняются каждый раунд, а пары в матче равны по сумме рейтингов: двое сильных не попадают против двоих слабых. Расписание составляется сразу на все раунды.",
+    ratingUse: "По нему подбираются равные пары.",
   },
 };
 
@@ -132,7 +146,7 @@ export function Setup({ initial, onStart }: SetupProps) {
       {/* Клавиша ввода в поле имени переводит к следующему игроку, поэтому форма по ней не отправляется. */}
       <form className="setup__body" onSubmit={(event) => event.preventDefault()}>
         <h1 className="title screen__title">Новый турнир</h1>
-        <div className="segmented" role="group" aria-label="Формат турнира">
+        <div className="segmented segmented--fit" role="group" aria-label="Формат турнира">
           {(Object.keys(formats) as Format[]).map((id) => (
             <button type="button" key={id} aria-pressed={format === id} onClick={() => setFormat(id)}>
               {formats[id].label}
@@ -143,7 +157,7 @@ export function Setup({ initial, onStart }: SetupProps) {
 
         <PlayerRows
           rows={rows}
-          showRatings={format === "mexicano"}
+          ratingUse={formats[format].ratingUse}
           book={book}
           duplicates={duplicates}
           onChange={setRows}
@@ -160,11 +174,12 @@ export function Setup({ initial, onStart }: SetupProps) {
             increase="Добавить корт"
             onChange={setCourts}
           />
-          {format === "americano" && (
+          {!drawsRoundByRound(format) && (
             <Stepper
               label="Раунды"
               note={
-                lineup.ready
+                // В миксе полный круг не обещается: неравные по рейтингу пары в нём не собираются.
+                format === "americano" && lineup.ready
                   ? `Каждый с каждым в паре — за ${fullCircle} ${plural(fullCircle, ["раунд", "раунда", "раундов"])}`
                   : undefined
               }

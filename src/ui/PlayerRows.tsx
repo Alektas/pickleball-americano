@@ -26,7 +26,8 @@ export function rowRating(row: PlayerRow, book: RatingBook): number {
 
 interface PlayerRowsProps {
   rows: PlayerRow[];
-  showRatings: boolean;
+  /** Как рейтинг влияет на жеребьёвку в выбранном формате; null — поля рейтинга не показываются. */
+  ratingUse: string | null;
   book: RatingBook;
   /** Повторяющиеся имена: их строки подсвечиваются. */
   duplicates: string[];
@@ -34,7 +35,8 @@ interface PlayerRowsProps {
 }
 
 /** Список игроков по одному полю на имя: клавиша ввода переводит к следующему полю и создаёт его, если оно последнее. */
-export function PlayerRows({ rows, showRatings, book, duplicates, onChange }: PlayerRowsProps) {
+export function PlayerRows({ rows, ratingUse, book, duplicates, onChange }: PlayerRowsProps) {
+  const showRatings = ratingUse !== null;
   const inputs = useRef(new Map<number, HTMLInputElement>());
   const removers = useRef(new Map<number, HTMLButtonElement>());
   const filled = rows.filter((row) => row.name.trim() !== "").length;
@@ -102,7 +104,7 @@ export function PlayerRows({ rows, showRatings, book, duplicates, onChange }: Pl
       {showRatings && (
         <p className="hint hint--lead">
           Рейтинг — уровень игрока по шкале DUPR: у новичка около 2,50, у среднего игрока 3,50, у сильного 4,50 и
-          выше. По нему составляются первые раунды.
+          выше. {ratingUse}
         </p>
       )}
       <div className="card">

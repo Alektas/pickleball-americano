@@ -666,6 +666,11 @@ legend.section-title {
   color: var(--ink);
 }
 
+/* Три формата с подписями разной длины: ширина по тексту, иначе длинные не помещаются на узком экране. */
+.segmented--fit button {
+  flex: 1 1 auto;
+}
+
 .stepper {
   display: flex;
   align-items: center;
@@ -1246,11 +1251,24 @@ button.scorebox:active {
 
 .list-head {
   display: flex;
-  justify-content: space-between;
   margin: var(--s5) var(--s4) var(--s2) var(--s1);
   font-size: 14px;
   font-weight: 600;
   color: var(--dim);
+}
+
+.list-head__name {
+  flex: 1;
+}
+
+/* Заголовки стоят над своими столбцами: «Рейтинг» кончается там же, где числа, «В игре» — над переключателем. */
+.list-head--editable .list-head__rating {
+  margin-right: calc(var(--s2) + 24px);
+}
+
+.list-head__switch {
+  width: calc(var(--s2) + 50px);
+  text-align: right;
 }
 
 .player {
@@ -1267,8 +1285,10 @@ button.scorebox:active {
   flex: 1;
   min-width: 0;
   display: grid;
-  gap: 1px;
-  padding: var(--s2) var(--s2) var(--s2) var(--s4);
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 1px var(--s3);
+  /* Справа место под карандаш. */
+  padding: var(--s2) calc(var(--s2) + 24px) var(--s2) var(--s4);
   border: 0;
   border-radius: inherit;
   background: none;
@@ -1284,7 +1304,7 @@ button.player__main:active {
 }
 
 .player__name {
-  padding-right: 28px;
+  grid-column: 1;
   font-size: 16px;
   font-weight: 600;
   overflow: hidden;
@@ -1303,7 +1323,21 @@ button.player__main:active {
   color: var(--faint);
 }
 
+.player__rating {
+  grid-column: 2;
+  grid-row: 1 / span 2;
+  align-self: center;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.player--out .player__rating {
+  color: var(--dim);
+  font-weight: 500;
+}
+
 .player__meta {
+  grid-column: 1;
   font-size: 13px;
   color: var(--dim);
   overflow: hidden;
