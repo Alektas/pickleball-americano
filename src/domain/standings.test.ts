@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { decideLink, decodeShare, encodeShare, parseSaved, parseTournament } from "./codec";
+import { decideLink, decodeShare, encodeShare, parseSaved } from "./codec";
+import { parseTournament } from "./parse";
 import { seededRng } from "./rng";
 import { standings } from "./standings";
 import { addRound, createTournament, setScore } from "./tournament";

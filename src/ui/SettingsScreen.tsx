@@ -1,5 +1,6 @@
-import { encodeShare } from "../domain/codec";
 import { useRef, useState } from "react";
+import { encodeShare } from "../domain/codec";
+import { KEEP_DAYS } from "../domain/shared";
 import { openRounds, resizeCourts, seatResting, updateSettings } from "../domain/tournament";
 import { arrivalNote, plural, useApp } from "./app-context";
 import { Confirm, Dialog } from "./Dialog";
@@ -12,6 +13,9 @@ const MAX_COURTS = 20;
 interface SettingsScreenProps {
   onNewTournament(): void;
   onTakeOver(): void;
+  /** Нет, если сервер общего ввода не задан при сборке. */
+  onStartSharing?: () => Promise<void>;
+  onStopSharing(): void;
 }
 
 function CourtsFields() {
@@ -100,13 +104,21 @@ function CourtsFields() {
   );
 }
 
-function ShareSection() {
+interface LinkButtonsProps {
+  /** Что откроется по ссылке: входит в подписи кнопок для программ чтения с экрана. */
+  label: string;
+  getUrl(): Promise<string>;
+  codeTitle: string;
+  codeNote: string;
+  compact?: boolean;
+}
+
+/** Отправляет ссылку системным окном или через буфер обмена и показывает её QR-кодом. */
+function LinkButtons({ label, getUrl, codeTitle, codeNote, compact }: LinkButtonsProps) {
   const { tournament, say } = useApp();
   const [link, setLink] = useState<string | null>(null);
   const [code, setCode] = useState<QrImage | null>(null);
   const field = useRef<HTMLInputElement>(null);
-
-  const shareUrl = async () => `${location.origin}${location.pathname}#t=${await encodeShare(tournament)}`;
 
   /** Запасной путь для браузеров без доступа к буферу обмена: копируется выделенный текст поля. */
   async function copy(url: string) {
@@ -124,7 +136,7 @@ function ShareSection() {
   }
 
   async function share() {
-    const url = await shareUrl();
+    const url = await getUrl();
     if (typeof navigator.share === "function") {
       try {
         await navigator.share({ title: tournament.name, url });
@@ -142,31 +154,22 @@ function ShareSection() {
   }
 
   async function showCode() {
-    const image = qrImage(await shareUrl());
+    const image = qrImage(await getUrl());
     if (image) setCode(image);
     else say("Турнир слишком большой для QR-кода. Отправьте игрокам ссылку.");
   }
 
+  const className = compact ? "btn btn--compact" : "btn";
   return (
     <>
-      <h3 className="section-title">Ссылка для игроков</h3>
-      <div className="card">
-        <div className="row row--stack">
-          <p className="row__text">
-            По ссылке или QR-коду открывается копия турнира на этот момент: раунды, пары и таблица видны, но менять их
-            нельзя. Счёт в копии сам не обновляется: чтобы показать свежие результаты, отправьте ссылку или покажите
-            код заново.
-          </p>
-          <button type="button" className="btn" onClick={share}>
-            <Icon name="share" />
-            Поделиться ссылкой
-          </button>
-          <button type="button" className="btn" onClick={showCode}>
-            <Icon name="qr" />
-            Показать QR-код
-          </button>
-        </div>
-      </div>
+      <button type="button" className={className} aria-label={compact ? `Поделиться: ${label}` : undefined} onClick={share}>
+        <Icon name="share" />
+        {compact ? "Поделиться" : "Поделиться ссылкой"}
+      </button>
+      <button type="button" className={className} aria-label={compact ? `Показать QR-код: ${label}` : undefined} onClick={showCode}>
+        <Icon name="qr" />
+        {compact ? "QR-код" : "Показать QR-код"}
+      </button>
       {link && (
         <Dialog title="Ссылка на турнир" note="Скопируйте ссылку и отправьте её игрокам." onClose={() => setLink(null)}>
           <input
@@ -185,11 +188,7 @@ function ShareSection() {
         </Dialog>
       )}
       {code && (
-        <Dialog
-          title="QR-код турнира"
-          note="Наведите на код камеру другого телефона: откроется копия турнира на этот момент."
-          onClose={() => setCode(null)}
-        >
+        <Dialog title={codeTitle} note={codeNote} onClose={() => setCode(null)}>
           {/* Код чёрный на белом в обеих темах: светлый код на тёмном фоне читают не все сканеры. */}
           <svg
             className="qr"
@@ -207,8 +206,135 @@ function ShareSection() {
   );
 }
 
-export function SettingsScreen({ onNewTournament, onTakeOver }: SettingsScreenProps) {
-  const { tournament, readOnly, apply } = useApp();
+/** Ссылка с копией турнира на один момент: работает без сервера. */
+function CopySection() {
+  const { tournament } = useApp();
+  return (
+    <>
+      <h3 className="section-title">Ссылка для игроков</h3>
+      <div className="card">
+        <div className="row row--stack">
+          <p className="row__text">
+            По ссылке или QR-коду открывается копия турнира на этот момент: раунды, пары и таблица видны, но менять их
+            нельзя. Счёт в копии сам не обновляется: чтобы показать свежие результаты, отправьте ссылку или покажите
+            код заново.
+          </p>
+          <LinkButtons
+            label="копия турнира"
+            getUrl={async () => `${location.origin}${location.pathname}#t=${await encodeShare(tournament)}`}
+            codeTitle="QR-код турнира"
+            codeNote="Наведите на код камеру другого телефона: откроется копия турнира на этот момент."
+          />
+        </div>
+      </div>
+    </>
+  );
+}
+
+const roomLinks = {
+  scorer: {
+    title: "Ссылка для ввода счёта",
+    note: "По ней можно внести и исправить счёт любого матча",
+    codeTitle: "QR-код для ввода счёта",
+    codeNote: "Наведите на код камеру другого телефона: с него можно будет вносить счёт.",
+  },
+  viewer: {
+    title: "Ссылка для просмотра",
+    note: "Раунды и таблица по ней обновляются сами",
+    codeTitle: "QR-код для просмотра",
+    codeNote: "Наведите на код камеру другого телефона: откроются раунды и таблица.",
+  },
+} as const;
+
+/** Общий ввод счёта: у организатора включается и выключается, у остальных пересылается своя ссылка. */
+function RoomSection({ onStart, onStop }: { onStart?: () => Promise<void>; onStop(): void }) {
+  const { room } = useApp();
+  const [starting, setStarting] = useState(false);
+  const [stopping, setStopping] = useState(false);
+
+  if (!room) {
+    if (!onStart) return null;
+    return (
+      <>
+        <h3 className="section-title">Общий ввод счёта</h3>
+        <div className="card">
+          <div className="row row--stack">
+            <p className="row__text">
+              Игроки смогут вносить счёт со своих телефонов и видеть таблицу без обновления. Имена, рейтинги и счёт
+              будут храниться на сервере, их увидит каждый, у кого есть ссылка. Турнир удалится через {KEEP_DAYS} дней
+              после последней правки.
+            </p>
+            <button
+              type="button"
+              className="btn"
+              disabled={starting}
+              onClick={async () => {
+                setStarting(true);
+                await onStart();
+                setStarting(false);
+              }}
+            >
+              <Icon name="players" />
+              {starting ? "Включаем…" : "Включить общий ввод счёта"}
+            </button>
+          </div>
+        </div>
+      </>
+    );
+  }
+
+  return (
+    <>
+      <h3 className="section-title">{room.role === "owner" ? "Общий ввод счёта" : "Поделиться турниром"}</h3>
+      <div className="card">
+        {(["scorer", "viewer"] as const).map((role) => {
+          const url = room.links[role];
+          const { title, note, codeTitle, codeNote } = roomLinks[role];
+          return (
+            url && (
+              <div className="row row--stack" key={role}>
+                <div>
+                  <span className="row__label">{title}</span>
+                  <span className="row__note">{note}</span>
+                </div>
+                <div className="row__buttons">
+                  <LinkButtons label={title} getUrl={async () => url} codeTitle={codeTitle} codeNote={codeNote} compact />
+                </div>
+              </div>
+            )
+          );
+        })}
+        {room.role === "owner" && (
+          <button type="button" className="row row--action" onClick={() => setStopping(true)}>
+            Выключить общий ввод
+          </button>
+        )}
+      </div>
+      {stopping && (
+        <Confirm
+          title="Выключить общий ввод?"
+          text="Ссылки перестанут работать, турнир удалится с сервера. На этом устройстве он останется вместе со всем счётом."
+          cancelLabel="Оставить включённым"
+          confirmLabel="Выключить"
+          danger
+          onCancel={() => setStopping(false)}
+          onConfirm={() => {
+            setStopping(false);
+            onStop();
+          }}
+        />
+      )}
+    </>
+  );
+}
+
+const pendingText = (pending: number) =>
+  pending === 0
+    ? ""
+    : ` На сервер ещё не ${plural(pending, ["отправлен", "отправлены", "отправлены"])} ${pending} ${plural(pending, ["счёт", "счёта", "счетов"])}: без связи ${plural(pending, ["он пропадёт", "они пропадут", "они пропадут"])}.`;
+
+export function SettingsScreen({ onNewTournament, onTakeOver, onStartSharing, onStopSharing }: SettingsScreenProps) {
+  const { tournament, readOnly, room, apply } = useApp();
   const [confirming, setConfirming] = useState<"new" | "take-over" | null>(null);
 
   return (
@@ -219,15 +345,19 @@ export function SettingsScreen({ onNewTournament, onTakeOver }: SettingsScreenPr
           <div className="card">
             <div className="row row--stack">
               <p className="row__text">
-                Это копия для просмотра. Свежие результаты появятся, когда организатор пришлёт новую ссылку.
+                {room
+                  ? room.role === "scorer"
+                    ? "Счёт можно вносить с этого телефона, а состав, корты и раунды меняет организатор."
+                    : "Раунды и таблица обновляются сами. Чтобы вносить счёт, попросите у организатора ссылку для ввода счёта."
+                  : "Это копия для просмотра. Свежие результаты появятся, когда организатор пришлёт новую ссылку."}
               </p>
               <button type="button" className="btn" onClick={() => setConfirming("take-over")}>
                 Вести турнир на этом устройстве
               </button>
             </div>
           </div>
-          {/* Копию пересылают дальше той же ссылкой: адрес в строке браузера турнира не содержит. */}
-          <ShareSection />
+          {/* Турнир пересылают дальше той же ссылкой: адрес в строке браузера её не содержит. */}
+          {room ? <RoomSection onStop={onStopSharing} /> : <CopySection />}
         </>
       ) : (
         <>
@@ -249,7 +379,9 @@ export function SettingsScreen({ onNewTournament, onTakeOver }: SettingsScreenPr
             </div>
           </div>
           <CourtsFields />
-          <ShareSection />
+          <RoomSection onStart={onStartSharing} onStop={onStopSharing} />
+          {/* При общем вводе вместо копии на один момент отправляют ссылку, которая обновляется сама. */}
+          {!room && <CopySection />}
         </>
       )}
       <div className="screen__footer">
@@ -261,7 +393,9 @@ export function SettingsScreen({ onNewTournament, onTakeOver }: SettingsScreenPr
       {confirming === "new" && (
         <Confirm
           title="Начать новый турнир?"
-          text="Раунды и таблица этого турнира будут удалены с устройства. Список игроков и корты перейдут в новый турнир."
+          text={`Раунды и таблица этого турнира будут удалены с устройства. Список игроков и корты перейдут в новый турнир.${
+            room?.role === "owner" ? ` По отправленным ссылкам итоги будут открываться ещё ${KEEP_DAYS} дней.` : ""
+          }${pendingText(room?.pending ?? 0)}`}
           cancelLabel="Оставить турнир"
           confirmLabel="Начать новый"
           danger
@@ -272,8 +406,12 @@ export function SettingsScreen({ onNewTournament, onTakeOver }: SettingsScreenPr
       {confirming === "take-over" && (
         <Confirm
           title="Вести турнир на этом устройстве?"
-          text="Копия станет самостоятельным турниром: её можно будет править, но изменения не попадут к организатору, а его новые ссылки перестанут обновлять её автоматически."
-          cancelLabel="Только смотреть"
+          text={
+            room
+              ? `На этом устройстве появится отдельный турнир: его можно будет править целиком, но изменения не попадут к организатору, а его счёт перестанет приходить сюда.${pendingText(room.pending)}`
+              : "Копия станет самостоятельным турниром: её можно будет править, но изменения не попадут к организатору, а его новые ссылки перестанут обновлять её автоматически."
+          }
+          cancelLabel={room ? "Оставить как есть" : "Только смотреть"}
           confirmLabel="Вести турнир"
           onCancel={() => setConfirming(null)}
           onConfirm={() => {

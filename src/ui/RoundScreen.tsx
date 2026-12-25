@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ratingLog } from "../domain/rating";
+import { type ScoreEdit, findMatch } from "../domain/shared";
 import {
   MIN_PLAYERS,
   drawsRoundByRound,
@@ -10,7 +11,6 @@ import {
   isRoundDone,
   reshuffleRound,
   restingPlayers,
-  setScore,
 } from "../domain/tournament";
 import type { Match, PlayerId } from "../domain/types";
 import { gatheredWord, plural, useApp } from "./app-context";
@@ -36,11 +36,14 @@ interface MatchCardProps {
   /** Как матч изменил рейтинг каждого игрока; у матча без счёта изменений нет. */
   ratingChanges: Map<PlayerId, number> | undefined;
   editable: boolean;
+  canScore: boolean;
+  /** Счёт внесён без связи и ещё не ушёл на сервер. */
+  waiting: boolean;
   onOpenScore(): void;
   onPickPlayer(id: PlayerId): void;
 }
 
-function MatchCard({ match, ratingChanges, editable, onOpenScore, onPickPlayer }: MatchCardProps) {
+function MatchCard({ match, ratingChanges, editable, canScore, waiting, onOpenScore, onPickPlayer }: MatchCardProps) {
   const { tournament } = useApp();
   const court = courtName(tournament, match.court);
   const winner = winnerOf(match.score);
@@ -83,7 +86,7 @@ function MatchCard({ match, ratingChanges, editable, onOpenScore, onPickPlayer }
 
   function score() {
     if (match.score === null) {
-      return editable ? (
+      return canScore ? (
         <button type="button" className="scorebox scorebox--empty" aria-label={`Внести счёт: ${court}`} onClick={onOpenScore}>
           Внести
           <br />
@@ -105,7 +108,7 @@ function MatchCard({ match, ratingChanges, editable, onOpenScore, onPickPlayer }
       );
     });
     const label = `Счёт ${match.score[0]}:${match.score[1]}`;
-    return editable ? (
+    return canScore ? (
       <button type="button" className="scorebox" aria-label={`${label}, изменить: ${court}`} onClick={onOpenScore}>
         {digits}
       </button>
@@ -118,7 +121,10 @@ function MatchCard({ match, ratingChanges, editable, onOpenScore, onPickPlayer }
 
   return (
     <article className="match">
-      <h3 className="match__court">{court}</h3>
+      <h3 className="match__court">
+        {court}
+        {waiting && <span className="match__waiting"> · счёт не отправлен</span>}
+      </h3>
       <div className="match__body">
         {side(0)}
         {score()}
@@ -134,9 +140,10 @@ interface RoundScreenProps {
 }
 
 export function RoundScreen({ onOpenPlayers, onOpenTable }: RoundScreenProps) {
-  const { tournament, readOnly, apply, roundIndex: shown, showRound } = useApp();
+  const { tournament, readOnly, canScore, room, apply, saveScore, isWaiting, say, roundIndex: shown, showRound } = useApp();
   const [picked, setPicked] = useState<PlayerId | null>(null);
-  const [scoring, setScoring] = useState<number | null>(null);
+  // Матч помнится по составу и счёту на экране: пока окно открыто, раунд могли изменить с другого телефона.
+  const [scoring, setScoring] = useState<Pick<ScoreEdit, "round" | "teams" | "was"> | null>(null);
   const [confirmingNext, setConfirmingNext] = useState(false);
   const strip = useRef<HTMLElement>(null);
 
@@ -151,7 +158,7 @@ export function RoundScreen({ onOpenPlayers, onOpenTable }: RoundScreenProps) {
   const roundDone = round.matches.length > 0 && unscored === 0;
   // Расписание американо сыграно целиком: дальше смотрят итоги, а новый раунд добавляют по желанию.
   const finished = !mexicano && shown === last && tournament.rounds.every(isRoundDone);
-  const scoredMatch = scoring === null ? undefined : round.matches[scoring];
+  const scoredMatch = scoring === null ? undefined : findMatch(tournament, scoring.round, scoring.teams);
   const nameOf = (id: PlayerId) => tournament.players.find((player) => player.id === id)?.name ?? "";
   const ratingChanges = useMemo(() => ratingLog(tournament).byMatch, [tournament]);
 
@@ -162,6 +169,13 @@ export function RoundScreen({ onOpenPlayers, onOpenTable }: RoundScreenProps) {
     if (!current || !lane) return;
     lane.scrollLeft = current.offsetLeft - (lane.clientWidth - current.offsetWidth) / 2;
   }, [shown, tournament.rounds.length]);
+
+  const matchGone = scoring !== null && !scoredMatch;
+  useEffect(() => {
+    if (!matchGone) return;
+    setScoring(null);
+    say("Организатор изменил состав этого матча.");
+  }, [matchGone, say]);
 
   /** Новый раунд открывается с заголовка: кнопка перехода стоит внизу, и без прокрутки смена раунда незаметна. */
   function openRound(index: number) {
@@ -237,13 +251,15 @@ export function RoundScreen({ onOpenPlayers, onOpenTable }: RoundScreenProps) {
         </div>
       ) : (
         <div className="matches">
-          {round.matches.map((match, index) => (
+          {round.matches.map((match) => (
             <MatchCard
               key={`${shown}:${match.court}:${match.teams.flat().join("-")}`}
               match={match}
               ratingChanges={ratingChanges.get(match)}
               editable={editable}
-              onOpenScore={() => setScoring(index)}
+              canScore={canScore}
+              waiting={room?.offline === true && isWaiting(shown, match)}
+              onOpenScore={() => setScoring({ round: shown, teams: match.teams, was: match.score })}
               onPickPlayer={setPicked}
             />
           ))}
@@ -330,12 +346,11 @@ export function RoundScreen({ onOpenPlayers, onOpenTable }: RoundScreenProps) {
       {scoring !== null && scoredMatch && (
         <ScoreSheet
           court={courtName(tournament, scoredMatch.court)}
-          note={`Раунд ${shown + 1}`}
+          note={`Раунд ${scoring.round + 1}`}
           teams={[scoredMatch.teams[0].map(nameOf), scoredMatch.teams[1].map(nameOf)]}
-          score={scoredMatch.score}
+          score={scoring.was}
           onSave={(score) => {
-            // Стёртый счёт можно вернуть: сообщение с текстом получает кнопку отмены.
-            apply(setScore(tournament, shown, scoring, score), score === null ? "Счёт матча стёрт." : undefined);
+            saveScore(scoring.round, scoring.teams, scoring.was, score);
             setScoring(null);
           }}
           onClose={() => setScoring(null)}

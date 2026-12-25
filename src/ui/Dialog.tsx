@@ -66,20 +66,23 @@ export function Dialog({ title, note, onClose, onKeyDown, children }: DialogProp
 
 interface ConfirmProps {
   title: string;
+  note?: string;
   text: string;
   confirmLabel: string;
   cancelLabel: string;
   danger?: boolean;
+  /** Ни один ответ не подсказывается: кнопки одинаковые. */
+  equal?: boolean;
   onConfirm(): void;
   onCancel(): void;
 }
 
-export function Confirm({ title, text, confirmLabel, cancelLabel, danger, onConfirm, onCancel }: ConfirmProps) {
+export function Confirm({ title, note, text, confirmLabel, cancelLabel, danger, equal, onConfirm, onCancel }: ConfirmProps) {
   return (
-    <Dialog title={title} onClose={onCancel}>
+    <Dialog title={title} note={note} onClose={onCancel}>
       <p className="sheet__text">{text}</p>
       <div className="sheet__actions sheet__actions--stack">
-        <button type="button" className={danger ? "btn btn--danger" : "btn btn--primary"} onClick={onConfirm}>
+        <button type="button" className={danger ? "btn btn--danger" : equal ? "btn" : "btn btn--primary"} onClick={onConfirm}>
           {confirmLabel}
         </button>
         <button type="button" className="btn" onClick={onCancel}>

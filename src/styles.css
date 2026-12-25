@@ -188,6 +188,35 @@ button:disabled {
   white-space: nowrap;
 }
 
+/* Экран, пока турнир открывается по ссылке */
+
+.join {
+  min-height: 100vh;
+  min-height: 100dvh;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: var(--s4);
+  padding: var(--s5) var(--page-x);
+  text-align: center;
+}
+
+.join .brand__mark {
+  width: 44px;
+  height: 44px;
+}
+
+.join__text {
+  max-width: 340px;
+  color: var(--dim);
+}
+
+.join__actions {
+  display: grid;
+  gap: var(--s2);
+  width: min(100%, 320px);
+}
+
 /* Каркас */
 
 .app {
@@ -626,6 +655,36 @@ button:disabled {
   color: var(--dim);
 }
 
+/* Две кнопки в строке карточки: первая занимает оставшееся место. */
+.row__buttons {
+  display: flex;
+  gap: var(--s2);
+}
+
+.row__buttons .btn {
+  padding: 0 var(--s3);
+  white-space: nowrap;
+}
+
+.row__buttons .btn:first-child {
+  flex: 1;
+}
+
+.row--action {
+  width: 100%;
+  min-height: var(--control);
+  border: 0;
+  border-top: 1px solid var(--line);
+  background: none;
+  color: var(--danger);
+  font-weight: 600;
+  justify-content: center;
+}
+
+.row--action:active {
+  background: var(--tile);
+}
+
 /* Поле без рамки внутри строки карточки: рамкой служит сама строка. */
 .bare-input {
   flex: 1;
@@ -953,6 +1012,10 @@ button:disabled {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.match__waiting {
+  color: var(--amber);
 }
 
 .match__body {

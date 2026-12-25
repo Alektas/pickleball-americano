@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseTournament } from "./codec";
+import { parseTournament } from "./parse";
 import { matchPlayers, pairKey } from "./history";
 import { seededRng } from "./rng";
 import { createTournament, reshuffleRound, setScore, updatePlayer } from "./tournament";

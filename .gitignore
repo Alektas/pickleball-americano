@@ -7,3 +7,5 @@ dist-ssr
 .env
 .env.*
 !.env.example
+.wrangler
+.dev.vars

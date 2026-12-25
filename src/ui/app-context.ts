@@ -1,19 +1,38 @@
 import { createContext, useContext } from "react";
+import type { RoomRole, Score } from "../domain/shared";
 import { openRounds } from "../domain/tournament";
-import type { Tournament } from "../domain/types";
+import type { Match, Tournament } from "../domain/types";
 
 /** Сколько секунд видно сообщение с отменой: за это время успевают прочесть три коротких предложения. */
 export const NOTICE_MS = 10000;
 
+/** Общий турнир, к которому подключено устройство. */
+export interface RoomInfo {
+  role: RoomRole;
+  /** Связи нет дольше пары секунд: короткие обрывы на экране не показываются. */
+  offline: boolean;
+  /** Сколько счетов ещё не дошло до сервера. */
+  pending: number;
+  /** Ссылки, которые можно переслать: у организатора обе, у остальных своя. */
+  links: Partial<Record<Exclude<RoomRole, "owner">, string>>;
+}
+
 export interface AppApi {
   tournament: Tournament;
-  /** Копия по ссылке: счёт и состав показываются, но не правятся. */
+  /** Чужой турнир: состав, корты и раунды показываются, но не правятся. */
   readOnly: boolean;
+  /** Счёт можно вносить: в своём турнире или по ссылке для счёта. */
+  canScore: boolean;
+  room: RoomInfo | null;
   /** Раунд, выбранный на экране раунда: замены и новые игроки отсчитываются от него. */
   roundIndex: number;
   showRound(index: number): void;
   /** Сохраняет новое состояние турнира; с `notice` показывает сообщение с отменой. */
   apply(next: Tournament, notice?: string): void;
+  /** Вносит счёт матча; `was` — счёт, который был на экране, когда его начали вносить. */
+  saveScore(round: number, teams: Match["teams"], was: Score, score: Score): void;
+  /** Счёт матча внесён на этом телефоне и ждёт связи. */
+  isWaiting(round: number, match: Match): boolean;
   say(text: string): void;
 }
 
