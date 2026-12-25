@@ -1,5 +1,6 @@
-/** Адрес сервера общего ввода счёта. Пустой адрес убирает общий ввод из интерфейса. */
-export const ROOMS_URL: string = import.meta.env.VITE_ROOMS_URL ?? "";
+/** Адрес сервера общего ввода счёта. Пустой `VITE_ROOMS_URL` убирает общий ввод из интерфейса. */
+export const ROOMS_URL: string =
+  import.meta.env.VITE_ROOMS_URL ?? "https://pickleball-americano.pickleball-americano-server.workers.dev";
 
 export interface RoomLink {
   id: string;

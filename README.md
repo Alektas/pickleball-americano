@@ -82,7 +82,7 @@ npm run build
 
 Push в `main` запускает `.github/workflows/deploy.yml`: сборка публикуется на GitHub Pages.
 
-Сервер — Cloudflare Worker с Durable Object на каждый турнир, код в каталоге `server`. Он публикуется вручную командой `npm run deploy` из этого каталога. Когда меняются правила в `src/domain`, сервер публикуется раньше сайта.
+Сервер — Cloudflare Worker с Durable Object на каждый турнир, код в каталоге `server`. Он публикуется вручную из этого каталога: `npm run login` один раз открывает вход в Cloudflare, `npm run deploy` публикует. Когда меняются правила в `src/domain`, сервер публикуется раньше сайта.
 
 ## Лицензия
 
