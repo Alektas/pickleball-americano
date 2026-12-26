@@ -8,14 +8,16 @@ import {
   deactivatePlayer,
   defaultRound,
   hasResults,
+  matchesInPlay,
   parseNames,
+  playsNonstop,
   removePlayer,
   seatResting,
   updatePlayer,
   usesRatings,
 } from "../domain/tournament";
 import type { Format, Player, PlayerId, Tournament } from "../domain/types";
-import { arrivalNote, redrawNote, useApp } from "./app-context";
+import { arrivalNote, useApp } from "./app-context";
 import { Dialog } from "./Dialog";
 import { Icon } from "./Icon";
 import { knownRating, loadRatings } from "./rating-book";
@@ -29,15 +31,18 @@ const sameName = (x: string, y: string) => x.toLowerCase() === y.toLowerCase();
 const ratingEffect: Record<Format, string> = {
   americano: "В американо на состав пар не влияет, но запоминается для следующих турниров.",
   mexicano: "Влияет на пары в первых четырёх матчах игрока, дальше их определяют очки.",
-  mix: "По нему подбираются равные пары. После изменения следующие раунды без счёта составляются заново.",
+  mix: "По нему подбираются равные пары. Новый рейтинг учтут следующие матчи.",
 };
 
 /**
- * Что изменилось для пришедшего: новый матч в открытом раунде или номер раунда, где игрок впервые выйдет на корт.
- * Мексикано составляет следующий раунд позже, поэтому там номера ещё нет.
+ * Что изменилось для пришедшего: новый матч или номер раунда, где игрок впервые выйдет на корт.
+ * Мексикано и микс составляют следующие матчи позже, поэтому там номера ещё нет.
  */
 function arrivalText(before: Tournament, after: Tournament, id: PlayerId, round: number): string {
   const seated = arrivalNote(before, after, round);
+  if (playsNonstop(after.format)) {
+    return seated || (after.stopped ? " Новые матчи сейчас не собираются." : " Место на корте найдётся в одном из следующих матчей.");
+  }
   if (after.rounds[round].matches.length > before.rounds[round].matches.length) return seated;
   const first = after.rounds.findIndex(
     (item, index) =>
@@ -50,7 +55,11 @@ type Status = "playing" | "resting" | "out";
 
 function statusOf(tournament: Tournament, round: number, player: Player): { kind: Status; text: string } {
   if (!player.active) return { kind: "out", text: "Не в игре" };
-  const match = tournament.rounds[round].matches.find((candidate) => matchPlayers(candidate).includes(player.id));
+  const match = matchesInPlay(tournament, round).find((candidate) => matchPlayers(candidate).includes(player.id));
+  if (playsNonstop(tournament.format)) {
+    if (match) return { kind: "playing", text: courtName(tournament, match.court) };
+    return { kind: "resting", text: tournament.stopped ? "Не на корте" : "Ждёт матча" };
+  }
   return match
     ? { kind: "playing", text: `Раунд ${round + 1} · ${courtName(tournament, match.court)}` }
     : { kind: "resting", text: `Раунд ${round + 1} · отдыхает` };
@@ -147,11 +156,7 @@ function EditPlayerDialog({ player, onClose }: { player: Player; onClose(): void
   function save(event: FormEvent) {
     event.preventDefault();
     if (trimmed === "" || taken) return;
-    if (trimmed !== player.name || rating !== player.rating) {
-      const next = updatePlayer(tournament, player.id, { name: trimmed, rating }, Math.random, roundIndex);
-      const redrawn = next.rounds !== tournament.rounds ? redrawNote(tournament, roundIndex) : "";
-      apply(next, redrawn ? `${trimmed}: рейтинг изменён.${redrawn}` : undefined);
-    }
+    if (trimmed !== player.name || rating !== player.rating) apply(updatePlayer(tournament, player.id, { name: trimmed, rating }));
     onClose();
   }
 

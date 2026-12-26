@@ -1,5 +1,5 @@
 import { type Score, type ScoreEdit, findMatch } from "../domain/shared";
-import { courtName } from "../domain/tournament";
+import { courtName, playsNonstop } from "../domain/tournament";
 import type { Tournament } from "../domain/types";
 import type { Refusal } from "../net/room-client";
 import { Confirm, Dialog } from "./Dialog";
@@ -18,12 +18,15 @@ export function RefusedScore({ tournament, edit, refusal, onSettle }: RefusedSco
   const nameOf = (id: string) => tournament.players.find((player) => player.id === id)?.name ?? "игрок не в списке";
   const pairs = edit.teams.map((team) => team.map(nameOf).join(" и ")).join(" — ");
   const match = findMatch(tournament, edit.round, edit.teams);
-  const place = match ? `Раунд ${edit.round + 1}, ${courtName(tournament, match.court)}` : `Раунд ${edit.round + 1}`;
+  const nonstop = playsNonstop(tournament.format);
+  const place = [nonstop ? "" : `Раунд ${edit.round + 1}`, match ? courtName(tournament, match.court) : ""].filter(Boolean).join(", ");
 
   if (refusal.kind === "no-match") {
     return (
-      <Dialog title={edit.score ? `Счёт ${points(edit.score)} не внесён` : "Счёт не стёрт"} note={place} onClose={() => onSettle(false)}>
-        <p className="sheet__text">Состав раунда изменился, и матча «{pairs}» в нём больше нет.</p>
+      <Dialog title={edit.score ? `Счёт ${points(edit.score)} не внесён` : "Счёт не стёрт"} note={place || undefined} onClose={() => onSettle(false)}>
+        <p className="sheet__text">
+          {nonstop ? `Матча «${pairs}» больше нет: его состав изменили.` : `Состав раунда изменился, и матча «${pairs}» в нём больше нет.`}
+        </p>
         <div className="sheet__actions">
           <button type="button" className="btn btn--primary" onClick={() => onSettle(false)}>
             Понятно

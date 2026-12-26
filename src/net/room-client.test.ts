@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { seededRng } from "../domain/rng";
-import { type ClientMessage, type Edit, type RoomRole, type ScoreEdit, applyEdit } from "../domain/shared";
-import { createTournament, reshuffleRound, updateSettings } from "../domain/tournament";
+import { liveMatches } from "../domain/mix";
+import { type ClientMessage, type Edit, type RoomRole, type ScoreEdit, applyEdit, lineupEdit } from "../domain/shared";
+import { addMatchFromResting, createTournament, reshuffleRound, updateSettings } from "../domain/tournament";
 import type { Tournament } from "../domain/types";
 import { RoomClient, type RoomSession, joinRoom, parseSession } from "./room-client";
 
@@ -213,6 +214,27 @@ describe("соединение с общим турниром", () => {
     await vi.advanceTimersByTimeAsync(5000);
     expect(server.state.name).toBe("Вос");
     expect(scores(server.state)).toEqual([[11, 8], [2, 11]]);
+    client.stop();
+  });
+
+  it("в миксе не теряет матч, собранный без связи, когда следом меняют что-то ещё", async () => {
+    const mix = createTournament(
+      { name: "Микс", format: "mix", courts: ["1", "2", "3", "4"], rounds: 1, players: Array.from({ length: 17 }, (_, i) => ({ name: `Игрок ${i + 1}`, rating: 3.5 })) },
+      seededRng(1),
+    );
+    const server = new FakeServer();
+    server.state = mix;
+    server.reachable = false;
+    const { client } = setup(server, { role: "owner", server: mix });
+    client.edit(score(client.view, 0, [11, 7]));
+    client.edit(lineupEdit(client.view, addMatchFromResting(client.view, 0, seededRng(2))));
+    const gathered = liveMatches(client.view).map((match) => match.teams);
+    client.edit(lineupEdit(client.view, updateSettings(client.view, { name: "Финал" })));
+    expect(gathered).toHaveLength(4);
+    server.reachable = true;
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(server.state.name).toBe("Финал");
+    expect(liveMatches(server.state).map((match) => match.teams)).toEqual(gathered);
     client.stop();
   });
 

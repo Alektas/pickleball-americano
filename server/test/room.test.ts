@@ -1,9 +1,12 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createTestHarness } from "wrangler";
+import { liveMatches } from "../../src/domain/mix";
+import { parseTournament } from "../../src/domain/parse";
 import { seededRng } from "../../src/domain/rng";
 import { type ClientMessage, type NewRoom, PING, PONG, type ScoreEdit, type ServerMessage, applyEdit } from "../../src/domain/shared";
 import { createTournament, deactivatePlayer } from "../../src/domain/tournament";
 import type { Format, Tournament } from "../../src/domain/types";
+import type { Env } from "../src/env";
 
 const ORIGIN = "https://alektas.github.io";
 
@@ -152,11 +155,11 @@ describe("сервер общего ввода счёта", () => {
     for (const phone of [...phones, late]) phone.socket.close();
   });
 
-  it("в миксе после доигранного раунда рассылает следующие раунды такими же, какими их составил телефон", async () => {
+  it("в миксе после счёта рассылает новые матчи такими же, какими их собрал телефон", async () => {
     const mix = start("mix");
     const edits = [scoreEdit(0, null, [11, 2], 0, mix), scoreEdit(1, null, [3, 11], 0, mix)];
     const onPhone = edits.reduce((state, edit) => applyEdit(state, edit).tournament, mix);
-    expect(onPhone.rounds.slice(1)).not.toEqual(mix.rounds.slice(1));
+    expect(liveMatches(onPhone)).toHaveLength(2);
 
     const own = (await (await create(base, JSON.stringify(mix))).json()) as NewRoom;
     const scorer = await Phone.open(base, own.id, own.keys.scorer);
@@ -166,6 +169,26 @@ describe("сервер общего ввода счёта", () => {
     await viewer.next();
     expect(await viewer.next()).toEqual({ type: "state", tournament: onPhone });
     for (const phone of [scorer, viewer]) phone.socket.close();
+  });
+
+  it("микс с расписанием наперёд, сохранённый прежней версией, продолжает без расписания", async () => {
+    const { stopped: _, ...old } = { ...start("americano"), format: "mix" as const };
+    const env = await server.getWorker<Env>().getEnv();
+    const keys = { owner: "o", scorer: "s", viewer: "v" };
+    await env.ROOMS.getByName("staryymiks").create(keys, old as Tournament);
+
+    const scorer = await Phone.open(base, "staryymiks", keys.scorer);
+    const welcome = (await scorer.next()) as Extract<ServerMessage, { type: "welcome" }>;
+    expect(welcome.tournament).toEqual(parseTournament(old));
+    expect(welcome.tournament.rounds).toEqual(old.rounds.slice(0, 1));
+
+    const edits = [scoreEdit(0, null, [11, 2], 0, old as Tournament), scoreEdit(1, null, [3, 11], 0, old as Tournament)];
+    edits.forEach((edit, index) => scorer.say({ type: "edit", id: `s${index}`, edit }));
+    await scorer.next();
+    const { tournament: after } = (await scorer.next()) as Extract<ServerMessage, { type: "done" }>;
+    expect(after).toEqual(edits.reduce((state, edit) => applyEdit(state, edit).tournament, welcome.tournament));
+    expect(liveMatches(after)).toHaveLength(2);
+    scorer.socket.close();
   });
 
   it("не принимает состав от помощника, счёт от зрителя и чужой турнир", async () => {

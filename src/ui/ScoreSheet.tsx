@@ -11,7 +11,7 @@ const MAX_SCORE = 99;
 
 interface ScoreSheetProps {
   court: string;
-  note: string;
+  note?: string;
   teams: [string[], string[]];
   score: Match["score"];
   onSave(score: Match["score"]): void;

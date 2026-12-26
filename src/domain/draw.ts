@@ -15,6 +15,13 @@ const BALANCE_TOLERANCE = 0.5;
 const IMBALANCE_WEIGHT = 1_000_000;
 /** Цена разницы в пределах допуска: дешевле одного повтора соперника, решает только при равенстве остального. */
 const FINE_BALANCE_WEIGHT = 8;
+/**
+ * Насколько разрыв рейтингов внутри одной пары может быть больше, чем внутри другой. Сверх этого матч дорожает:
+ * пара «сильный и слабый» встречается с такой же, а не с двумя средними.
+ */
+const CONTRAST_TOLERANCE = 0.5;
+/** Цена такого матча: дороже повторов, но дешевле неравных пар. */
+const CONTRAST_WEIGHT = 1000;
 const RESTARTS = 16;
 
 /** Сколько матчей засчитано игроку при выборе отдыхающих. */
@@ -79,7 +86,13 @@ function makeGroupCost(
     if (!rating) return 0;
     const gap = Math.abs(rating[a] + rating[b] - rating[c] - rating[d]);
     const excess = Math.max(0, gap - BALANCE_TOLERANCE);
-    return FINE_BALANCE_WEIGHT * gap * gap + IMBALANCE_WEIGHT * excess * excess;
+    const contrast = Math.abs(Math.abs(rating[a] - rating[b]) - Math.abs(rating[c] - rating[d]));
+    const contrastExcess = Math.max(0, contrast - CONTRAST_TOLERANCE);
+    return (
+      FINE_BALANCE_WEIGHT * gap * gap +
+      IMBALANCE_WEIGHT * excess * excess +
+      CONTRAST_WEIGHT * contrastExcess * contrastExcess
+    );
   };
   return (order, group) => {
     const a = order[group * 4];
@@ -168,4 +181,66 @@ export function drawMatches(
     const [a, b, c, d] = order.slice(index * 4, index * 4 + 4);
     return { court, teams: [[a, b], [c, d]], score: null };
   });
+}
+
+/** Из скольких свободных игроков выбирается матч: больше не нужно, а перебор растёт как четвёртая степень. */
+const FRESH_POOL = 12;
+/** Цена лишнего матча у игрока: выходят в первую очередь те, кто сыграл меньше. */
+const EXTRA_GAME_WEIGHT = 5;
+/** Допуск на сложение дробных рейтингов. */
+const EPSILON = 1e-9;
+/** Три способа разделить четвёрку на две пары. */
+const SPLITS = [
+  [0, 1, 2, 3],
+  [0, 2, 1, 3],
+  [0, 3, 1, 2],
+];
+
+/**
+ * Собирает один матч из свободных игроков, если он выходит хорошим: пары равны и ещё не играли вместе,
+ * а из одного прошлого матча взято не больше двух человек. Иначе возвращает null: лучше подождать следующего корта.
+ */
+export function drawFreshMatch(
+  history: History,
+  candidates: Player[],
+  court: number,
+  rng: Rng,
+  ratings: ReadonlyMap<PlayerId, number>,
+  /** Последний матч каждого игрока. */
+  lastMatch: ReadonlyMap<PlayerId, Match>,
+): Match | null {
+  const pool = byPriority(history, candidates, rng).slice(0, FRESH_POOL);
+  if (pool.length < 4) return null;
+  const ids = pool.map((player) => player.id);
+  const games = pool.map((player) => effectiveGames(history, player));
+  const fewest = Math.min(...games);
+  const cost = makeGroupCost(ids, history, new Set(), ratings);
+  const ratingOf = (index: number) => ratings.get(ids[index]) ?? DEFAULT_RATING;
+  const strangers = (x: number, y: number) => !history.partners.has(pairKey(ids[x], ids[y]));
+
+  let best: Order | null = null;
+  let bestCost = Infinity;
+  const consider = (four: Order) => {
+    if (four.some((index) => games[index] > fewest + 1)) return;
+    const previous = four.flatMap((index) => lastMatch.get(ids[index]) ?? []);
+    if (previous.some((match) => previous.filter((other) => other === match).length > 2)) return;
+    const extra = EXTRA_GAME_WEIGHT * four.reduce((sum, index) => sum + games[index] - fewest, 0);
+    for (const split of SPLITS) {
+      const [a, b, c, d] = split.map((place) => four[place]);
+      if (!strangers(a, b) || !strangers(c, d)) continue;
+      if (Math.abs(ratingOf(a) + ratingOf(b) - ratingOf(c) - ratingOf(d)) > BALANCE_TOLERANCE + EPSILON) continue;
+      const total = extra + cost([a, b, c, d], 0);
+      if (total < bestCost) {
+        best = [a, b, c, d];
+        bestCost = total;
+      }
+    }
+  };
+  for (let i = 0; i < pool.length; i++)
+    for (let j = i + 1; j < pool.length; j++)
+      for (let k = j + 1; k < pool.length; k++) for (let l = k + 1; l < pool.length; l++) consider([i, j, k, l]);
+
+  if (!best) return null;
+  const [a, b, c, d] = (best as Order).map((index) => ids[index]);
+  return { court, teams: [[a, b], [c, d]], score: null };
 }

@@ -1,3 +1,4 @@
+import { dropSchedule } from "./mix";
 import { DEFAULT_RATING, MAX_RATING, MIN_RATING, fromLegacyLevel } from "./rating";
 import type { Match, Player, Round, Tournament } from "./types";
 
@@ -56,5 +57,7 @@ export function parseTournament(value: unknown): Tournament | null {
 
   // Турниры, сохранённые до появления мексикано, и турниры с незнакомым форматом — это американо.
   const format = value.format === "mexicano" || value.format === "mix" ? value.format : "americano";
-  return { id, rev, name, format, ratingScale: "dupr", courts, players: parsedPlayers, rounds: parsedRounds };
+  const outdated = format === "mix" && typeof value.stopped !== "boolean";
+  const played = outdated ? dropSchedule(parsedRounds) : { rounds: parsedRounds, stopped: value.stopped === true };
+  return { id, rev, name, format, ratingScale: "dupr", courts, players: parsedPlayers, ...played };
 }

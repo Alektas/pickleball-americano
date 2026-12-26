@@ -9,6 +9,7 @@ function tournament(ratings: number[], rounds: Match[][]): Tournament {
     name: "Тест",
     format: "americano",
     ratingScale: "dupr",
+    stopped: false,
     courts: ["Корт 1", "Корт 2"],
     players: ratings.map((rating, index) => ({
       id: `p${index + 1}`,

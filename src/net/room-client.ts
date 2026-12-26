@@ -178,7 +178,8 @@ export class RoomClient {
       item !== undefined && item.id !== this.sent && !item.refused;
     const last = queue[queue.length - 1];
     if (edit.kind === "lineup" && waiting(last) && last.edit.kind === "lineup")
-      return [...queue.slice(0, -1), { ...last, edit }];
+      // Слитая правка меняет состав, который был до первой из них: матчей, собранных первой, сервер ещё не видел.
+      return [...queue.slice(0, -1), { ...last, edit: { ...edit, seen: last.edit.seen } }];
     if (edit.kind === "score") {
       const earlier = queue.find((item) => waiting(item) && sameMatch(edit, item.edit));
       if (earlier?.edit.kind === "score") {

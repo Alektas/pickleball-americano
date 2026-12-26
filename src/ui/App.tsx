@@ -1,14 +1,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { type Saved, decideLink, decodeShare, parseSaved } from "../domain/codec";
-import { adaptedRound, applyEdit, findMatch } from "../domain/shared";
-import { createTournament, defaultRound, drawsRoundByRound, hasScoreAfter } from "../domain/tournament";
+import { gatheredSince, liveMatches } from "../domain/mix";
+import { type ScoreEdit, applyEdit, editsBetween, findMatch, lineupEdit } from "../domain/shared";
+import { createTournament, defaultRound, drawsAhead, playsNonstop } from "../domain/tournament";
 import type { Format, Tournament } from "../domain/types";
 import { type RoomSession, createRoom, joinRoom, roomSocket } from "../net/room-client";
 import { ROOMS_URL, type RoomLink, parseRoomHash, roomLink } from "../net/room-link";
-import { type AppApi, AppContext, NOTICE_MS, type RoomInfo } from "./app-context";
+import { type AppApi, AppContext, NOTICE_MS, type RoomInfo, gatheredNote } from "./app-context";
 import { Confirm } from "./Dialog";
 import { BallMark, Icon, type IconName } from "./Icon";
 import { JoinScreen, type JoinState } from "./JoinScreen";
+import { MixScreen } from "./MixScreen";
 import { rememberRatings } from "./rating-book";
 import { PlayersScreen } from "./PlayersScreen";
 import { RefusedScore } from "./RefusedScore";
@@ -35,11 +37,19 @@ interface Notice {
   undo?(): void;
 }
 
-/** Говорит, какие раунды микс составил заново после раунда `played`. */
-function adaptedText(played: number, rounds: number): string {
-  const first = played + 2;
-  const subject = first === rounds ? `Раунд ${rounds} составлен` : `Раунды ${first}–${rounds} составлены`;
-  return `${subject} заново по новым рейтингам.`;
+/** Что произошло после счёта. В раундах карточка матча остаётся на месте, поэтому говорится только о стёртом счёте. */
+function scoreNote(before: Tournament, after: Tournament, { round, teams, was, score }: ScoreEdit): string | null {
+  const nonstop = playsNonstop(after.format);
+  if (score === null) {
+    const match = nonstop && findMatch(after, round, teams);
+    if (!match || !liveMatches(after).includes(match)) return "Счёт матча стёрт.";
+    const count = (tournament: Tournament) => tournament.rounds.flatMap(({ matches }) => matches).length;
+    const removed = count(after) < count(before);
+    return `Счёт матча стёрт, матч снова идёт.${removed ? " Матчи, собранные после него, сняты." : ""}`;
+  }
+  // Исправленный счёт виден на той же карточке, а доигранный матч уходит с экрана идущих.
+  if (!nonstop || was !== null) return null;
+  return `Счёт ${score[0]}:${score[1]} внесён. ${gatheredNote(after, gatheredSince(before, after))}`.trim();
 }
 
 /** Турнир из ссылки: копия на один момент или общий, к которому нужно подключиться. */
@@ -82,8 +92,6 @@ export function App() {
   });
   // Выбранный раунд хранится здесь, а не в экране раунда: от него отсчитываются замены на экране игроков.
   const [viewed, setViewed] = useState(() => (saved ? defaultRound(saved.tournament) : 0));
-  /** Турнир до того, как микс составил раунды после `played` заново. */
-  const [replaced, setReplaced] = useState<{ before: Tournament; played: number } | null>(null);
   const savedRef = useRef(saved);
   savedRef.current = saved;
   const viewedRef = useRef(viewed);
@@ -98,9 +106,11 @@ export function App() {
       setSaved({ role: role === "owner" ? "owner" : "viewer", tournament });
       // Организатор начал новый раунд мексикано: у остальных он открывается сам, если они смотрели последний.
       const watchedLast = before && viewedRef.current === before.rounds.length - 1 && last > viewedRef.current;
-      if (role !== "owner" && watchedLast && drawsRoundByRound(tournament.format)) setViewed(last);
-      const adapted = before && announceAdapted(before, tournament, role === "owner");
-      if (adapted) setNotice(adapted);
+      if (role !== "owner" && watchedLast && !drawsAhead(tournament.format)) setViewed(last);
+      if (before?.id !== tournament.id || !playsNonstop(tournament.format)) return;
+      const text = gatheredNote(tournament, gatheredSince(before, tournament));
+      // Чужой счёт не отнимает возможность отменить своё действие: новые матчи и так появятся на экране.
+      if (text) setNotice((current) => (current?.undo ? current : { text }));
     },
     onGone(role) {
       if (role !== "owner") setNotice({ text: "Общий ввод счёта закончился. На этом устройстве осталась копия турнира." });
@@ -109,6 +119,11 @@ export function App() {
       ending.current = false;
     },
     onKept(rounds) {
+      const format = savedRef.current?.tournament.format;
+      if (format && playsNonstop(format)) {
+        setNotice({ text: "Матч, состав которого вы меняли, уже сыгран: он остался прежним." });
+        return;
+      }
       const list = rounds.map((round) => round + 1).join(", ");
       setNotice({
         text:
@@ -216,16 +231,17 @@ export function App() {
       readOnly: saved.role === "viewer",
       canScore: saved.role === "owner" || role === "scorer",
       room: role ? { role, offline, pending: waiting.length, links } : null,
-      // После отмены действия раундов может стать меньше, чем было при выборе.
-      roundIndex: Math.min(viewed, saved.tournament.rounds.length - 1),
+      // После отмены действия раундов может стать меньше, чем было при выборе, а в миксе выбирать нечего.
+      roundIndex: playsNonstop(saved.tournament.format)
+        ? saved.tournament.rounds.length - 1
+        : Math.min(viewed, saved.tournament.rounds.length - 1),
       showRound: setViewed,
       apply(next, text) {
         const before = saved.tournament;
-        setReplaced(null);
         // В общем турнире отмена возвращает состав, а счёт, внесённый с других телефонов, остаётся.
-        if (client) client.edit({ kind: "lineup", tournament: next });
+        if (client) client.edit(lineupEdit(before, next));
         else setSaved({ role: saved.role, tournament: next });
-        const undo = client ? () => client.edit({ kind: "lineup", tournament: before }) : () => restore(before);
+        const undo = client ? () => client.edit(lineupEdit(next, before)) : () => restore(before);
         setNotice(text ? { text, undo } : null);
       },
       saveScore(round, teams, was, score) {
@@ -235,27 +251,16 @@ export function App() {
         if (client) client.edit(edit);
         else setSaved({ role: saved.role, tournament: after });
         const undo = client ? () => client.edit({ ...edit, was: score, score: was }) : () => restore(before);
-        // Стёртый счёт можно вернуть: сообщение с текстом получает кнопку отмены.
-        if (score === null) setNotice({ text: "Счёт матча стёрт.", undo });
-        else if (offline) setNotice({ text: "Нет связи. Счёт сохранён на этом устройстве и отправится сам." });
-        else setNotice(announceAdapted(before, after, saved.role === "owner"));
+        const text = scoreNote(before, after, edit);
+        if (offline && score !== null) setNotice({ text: "Нет связи. Счёт сохранён на этом устройстве и отправится сам." });
+        else setNotice(text ? { text, undo } : null);
       },
-      replacedPairs:
-        replaced && replaced.before.id === saved.tournament.id && !hasScoreAfter(saved.tournament, replaced.played)
-          ? {
-              played: replaced.played,
-              restore() {
-                restorePairs(replaced.before);
-                setNotice({ text: "Прежние пары возвращены." });
-              },
-            }
-          : null,
       isWaiting: (round, match) =>
         waiting.some((edit) => edit.round === round && findMatch(saved.tournament, round, edit.teams) === match),
       say: (text) => setNotice({ text }),
     };
     // Состояние общего турнира меняется вместе с saved, кроме очереди и связи: они перечислены отдельно.
-  }, [saved, viewed, client, client?.session, offline, replaced]);
+  }, [saved, viewed, client, client?.session, offline]);
 
   /** Отмена на своём турнире возвращает его целиком. */
   function restore(before: Tournament) {
@@ -265,31 +270,15 @@ export function App() {
     setSaved({ role: current.role, tournament: { ...before, rev: current.tournament.rev + 1 } });
   }
 
-  /** Если счёт изменил следующие раунды микса, готовит сообщение об этом; вернуть прежние пары может организатор. */
-  function announceAdapted(before: Tournament, after: Tournament, owner: boolean): Notice | null {
-    const played = adaptedRound(before, after);
-    if (played === null) return null;
-    if (owner) setReplaced({ before, played });
-    return { text: adaptedText(played, after.rounds.length), undo: owner ? () => restorePairs(before) : undefined };
-  }
-
-  /** Возвращает прежние пары, а внесённый счёт оставляет. */
-  function restorePairs(before: Tournament) {
-    const edit = { kind: "lineup", tournament: before } as const;
-    const current = savedRef.current;
-    setReplaced(null);
-    if (clientRef.current) clientRef.current.edit(edit);
-    else if (current) setSaved({ role: current.role, tournament: applyEdit(current.tournament, edit).tournament });
-  }
-
   /** Включает общий ввод: турнир отправляется на сервер, а устройство остаётся устройством организатора. */
   async function startSharing(): Promise<void> {
     if (!saved) return;
     try {
       const session = await createRoom(ROOMS_URL, saved.tournament);
-      // Пока турнир отправлялся, его могли изменить: правка уйдёт следом.
+      // Пока турнир отправлялся, его могли изменить: правки уйдут следом.
       const latest = savedRef.current?.tournament ?? saved.tournament;
-      enter(latest === saved.tournament ? session : { ...session, queue: [{ id: "latest", edit: { kind: "lineup", tournament: latest } }] });
+      const missed = latest === saved.tournament ? [] : editsBetween(saved.tournament, latest);
+      enter({ ...session, queue: missed.map((edit, index) => ({ id: `missed-${index}`, edit })) });
       setNotice(null);
     } catch {
       setNotice({ text: "Не удалось включить общий ввод: нет связи с сервером. Попробуйте ещё раз." });
@@ -365,6 +354,8 @@ export function App() {
   }
 
   const refused = client?.refused;
+  const nonstop = playsNonstop(saved.tournament.format);
+  const PlayScreen = nonstop ? MixScreen : RoundScreen;
   const badge = api.room
     ? api.room.offline
       ? "Нет связи"
@@ -392,14 +383,14 @@ export function App() {
                 <span className="tabs__icon">
                   <Icon name={item.icon} />
                 </span>
-                {item.label}
+                {item.id === "round" && nonstop ? "Матчи" : item.label}
               </button>
             ))}
           </nav>
         </header>
         <main>
           {tab === "round" && (
-            <RoundScreen onOpenPlayers={() => setTab("players")} onOpenTable={() => setTab("table")} />
+            <PlayScreen onOpenPlayers={() => setTab("players")} onOpenTable={() => setTab("table")} />
           )}
           {tab === "table" && <TableScreen />}
           {tab === "players" && <PlayersScreen />}

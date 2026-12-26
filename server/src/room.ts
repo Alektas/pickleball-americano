@@ -1,4 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
+import { parseTournament } from "../../src/domain/parse";
 import {
   type ClientMessage,
   type Edit,
@@ -67,7 +68,8 @@ export class Room extends DurableObject<Env> {
     const message = typeof data === "string" && data.length <= MAX_MESSAGE ? parseMessage(data) : null;
     if (!message) return socket.close(BAD_MESSAGE, "Непонятное сообщение");
 
-    const tournament = this.ctx.storage.kv.get<Tournament>("tournament");
+    // Турнир могла сохранить прежняя версия сервера: чтение приводит его к нынешнему виду.
+    const tournament = parseTournament(this.ctx.storage.kv.get("tournament"));
     if (!tournament) return this.dismiss(socket);
 
     if (message.type === "hello") {

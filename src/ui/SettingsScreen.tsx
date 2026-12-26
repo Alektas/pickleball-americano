@@ -1,7 +1,7 @@
 import { useRef, useState } from "react";
 import { encodeShare } from "../domain/codec";
 import { KEEP_DAYS } from "../domain/shared";
-import { openRounds, resizeCourts, seatResting, updateSettings } from "../domain/tournament";
+import { matchesInPlay, openRounds, playsNonstop, resizeCourts, seatResting, updateSettings } from "../domain/tournament";
 import { arrivalNote, plural, useApp } from "./app-context";
 import { Confirm, Dialog } from "./Dialog";
 import { Icon } from "./Icon";
@@ -27,14 +27,15 @@ function CourtsFields() {
   const used = Math.min(courts.length, Math.floor(active / 4));
   const laterRounds = openRounds(tournament, roundIndex).length > 0;
   const missing = (used + 1) * 4 - active;
-  // Матч открытого раунда на корте, которого больше нет: раунд не пересоставляется сам, его могли уже играть.
-  const orphaned = tournament.rounds[roundIndex].matches.some(
+  const nonstop = playsNonstop(tournament.format);
+  // Матч на корте, которого больше нет: сам он не пересоставляется, его могли уже играть.
+  const orphaned = matchesInPlay(tournament, roundIndex).some(
     (match) => match.score === null && match.court >= courts.length,
   );
 
   function resize(names: string[]) {
     const resized = resizeCourts(tournament, names, Math.random, roundIndex);
-    // Новый корт сразу занимают отдыхающие открытого раунда, если их набралось на матч.
+    // Новый корт сразу занимают свободные игроки, если их набралось на матч.
     const next = seatResting(resized, roundIndex, Math.random);
     apply(next, `Кортов теперь ${names.length}.${arrivalNote(tournament, next, roundIndex)}`);
   }
@@ -97,7 +98,9 @@ function CourtsFields() {
         <p className="hint">
           {laterRounds && `Новое число кортов применяется к раундам без счёта после ${round}‑го. `}
           {orphaned &&
-            `В раунде ${round} остался матч на убранном корте: чтобы пересоставить раунд, нажмите в нём «Перемешать».`}
+            (nonstop
+              ? "На убранном корте ещё идёт матч: доиграйте его, и новые там собираться не будут."
+              : `В раунде ${round} остался матч на убранном корте: чтобы пересоставить раунд, нажмите в нём «Перемешать».`)}
         </p>
       )}
     </>
@@ -215,7 +218,7 @@ function CopySection() {
       <div className="card">
         <div className="row row--stack">
           <p className="row__text">
-            По ссылке или QR-коду открывается копия турнира на этот момент: раунды, пары и таблица видны, но менять их
+            По ссылке или QR-коду открывается копия турнира на этот момент: матчи, пары и таблица видны, но менять их
             нельзя. Счёт в копии сам не обновляется: чтобы показать свежие результаты, отправьте ссылку или покажите
             код заново.
           </p>
@@ -240,9 +243,9 @@ const roomLinks = {
   },
   viewer: {
     title: "Ссылка для просмотра",
-    note: "Раунды и таблица по ней обновляются сами",
+    note: "Матчи и таблица по ней обновляются сами",
     codeTitle: "QR-код для просмотра",
-    codeNote: "Наведите на код камеру другого телефона: откроются раунды и таблица.",
+    codeNote: "Наведите на код камеру другого телефона: откроются матчи и таблица.",
   },
 } as const;
 
@@ -347,8 +350,8 @@ export function SettingsScreen({ onNewTournament, onTakeOver, onStartSharing, on
               <p className="row__text">
                 {room
                   ? room.role === "scorer"
-                    ? "Счёт можно вносить с этого телефона, а состав, корты и раунды меняет организатор."
-                    : "Раунды и таблица обновляются сами. Чтобы вносить счёт, попросите у организатора ссылку для ввода счёта."
+                    ? "Счёт можно вносить с этого телефона, а состав, корты и матчи меняет организатор."
+                    : "Матчи и таблица обновляются сами. Чтобы вносить счёт, попросите у организатора ссылку для ввода счёта."
                   : "Это копия для просмотра. Свежие результаты появятся, когда организатор пришлёт новую ссылку."}
               </p>
               <button type="button" className="btn" onClick={() => setConfirming("take-over")}>
@@ -393,7 +396,7 @@ export function SettingsScreen({ onNewTournament, onTakeOver, onStartSharing, on
       {confirming === "new" && (
         <Confirm
           title="Начать новый турнир?"
-          text={`Раунды и таблица этого турнира будут удалены с устройства. Список игроков и корты перейдут в новый турнир.${
+          text={`Матчи и таблица этого турнира будут удалены с устройства. Список игроков и корты перейдут в новый турнир.${
             room?.role === "owner" ? ` По отправленным ссылкам итоги будут открываться ещё ${KEEP_DAYS} дней.` : ""
           }${pendingText(room?.pending ?? 0)}`}
           cancelLabel="Оставить турнир"

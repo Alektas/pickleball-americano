@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { MIN_PLAYERS, type NewTournament, drawsRoundByRound, duplicateNames } from "../domain/tournament";
+import { MIN_PLAYERS, type NewTournament, drawsAhead, duplicateNames, playsNonstop } from "../domain/tournament";
 import type { Format } from "../domain/types";
 import { plural } from "./app-context";
 import { BallMark, Icon } from "./Icon";
@@ -30,7 +30,7 @@ export const formats: Record<Format, FormatInfo> = {
   },
   mix: {
     label: "Микс",
-    hint: "Напарники меняются каждый раунд, а пары в матче равны по сумме рейтингов: двое сильных не попадают против двоих слабых. Все раунды видны сразу, а после каждого сыгранного следующие подстраиваются под счёт.",
+    hint: "Напарники меняются каждый матч, а пары равны по сумме рейтингов: двое сильных не попадают против двоих слабых. Играют без раундов: новые матчи собираются из свободных игроков, пока на других кортах доигрывают.",
     ratingUse: "По нему подбираются равные пары.",
   },
 };
@@ -41,8 +41,8 @@ interface SetupProps {
   onStart(input: NewTournament): void;
 }
 
-/** Говорит, сколько человек играет и отдыхает в раунде, или чего не хватает для старта. */
-function describeLineup(players: number, courts: number, duplicates: string[]): { text: string; ready: boolean } {
+/** Говорит, сколько человек играет одновременно, а сколько отдыхает, или чего не хватает для старта. */
+function describeLineup(format: Format, players: number, courts: number, duplicates: string[]): { text: string; ready: boolean } {
   if (duplicates.length > 0) {
     return { text: `Имена повторяются: ${duplicates.join(", ")}. Добавьте к имени букву фамилии.`, ready: false };
   }
@@ -54,9 +54,10 @@ function describeLineup(players: number, courts: number, duplicates: string[]): 
   const used = Math.min(courts, Math.floor(players / 4));
   const resting = players - used * 4;
   const courtsNote = used < courts ? ` Будет занято кортов: ${used} из ${courts}.` : "";
-  const restNote =
-    resting === 0 ? "никто не отдыхает" : `${plural(resting, ["отдыхает", "отдыхают", "отдыхают"])} ${resting}`;
-  return { text: `В каждом раунде играют ${used * 4} из ${players}, ${restNote}.${courtsNote}`, ready: true };
+  const nonstop = playsNonstop(format);
+  const rest = nonstop ? (["ждёт", "ждут", "ждут"] as const) : (["отдыхает", "отдыхают", "отдыхают"] as const);
+  const restNote = resting === 0 ? `никто не ${rest[0]}` : `${plural(resting, [...rest])} ${resting}`;
+  return { text: `${nonstop ? "Одновременно" : "В каждом раунде"} играют ${used * 4} из ${players}, ${restNote}.${courtsNote}`, ready: true };
 }
 
 interface StepperProps {
@@ -119,7 +120,7 @@ export function Setup({ initial, onStart }: SetupProps) {
     .map((row) => ({ name: row.name.trim(), rating: rowRating(row, book) }))
     .filter((player) => player.name !== "");
   const duplicates = duplicateNames(players.map((player) => player.name));
-  const lineup = describeLineup(players.length, courts, duplicates);
+  const lineup = describeLineup(format, players.length, courts, duplicates);
   // Каждая пара игроков должна хотя бы раз оказаться напарниками, а раунд даёт по две пары на корт.
   const usedCourts = Math.min(courts, Math.floor(players.length / 4));
   const fullCircle = usedCourts > 0 ? Math.ceil((players.length * (players.length - 1)) / (4 * usedCourts)) : 0;
@@ -174,12 +175,11 @@ export function Setup({ initial, onStart }: SetupProps) {
             increase="Добавить корт"
             onChange={setCourts}
           />
-          {!drawsRoundByRound(format) && (
+          {drawsAhead(format) && (
             <Stepper
               label="Раунды"
               note={
-                // В миксе полный круг не обещается: неравные по рейтингу пары в нём не собираются.
-                format === "americano" && lineup.ready
+                lineup.ready
                   ? `Каждый с каждым в паре — за ${fullCircle} ${plural(fullCircle, ["раунд", "раунда", "раундов"])}`
                   : undefined
               }

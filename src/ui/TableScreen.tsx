@@ -1,13 +1,11 @@
 import { useState } from "react";
 import { topRatingGain } from "../domain/rating";
 import { type SortBy, standings } from "../domain/standings";
-import { useApp } from "./app-context";
+import { drawsAhead } from "../domain/tournament";
+import { listNames, useApp } from "./app-context";
 import { RatingChange } from "./RatingChange";
 
 const average = new Intl.NumberFormat("ru", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
-/** «Аня», «Аня и Борис», «Аня, Борис и Вика». */
-const listNames = (names: string[]) =>
-  names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} и ${names[names.length - 1]}`;
 const signed = (value: number) => (value > 0 ? `+${value}` : String(value).replace("-", "−"));
 const diffClass = (value: number) => (value > 0 ? "diff--up" : value < 0 ? "diff--down" : undefined);
 
@@ -97,7 +95,8 @@ export function TableScreen() {
       </p>
       {uneven && sortBy === "points" && (
         <p className="hint">
-          Игроки сыграли разное число матчей: до конца турнира сравнить их честнее по очкам за матч.
+          Игроки сыграли разное число матчей: {drawsAhead(tournament.format) && "до конца турнира "}честнее сравнить их
+          по очкам за матч.
         </p>
       )}
     </section>

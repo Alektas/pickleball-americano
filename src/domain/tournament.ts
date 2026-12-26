@@ -1,8 +1,7 @@
 import { byPriority, drawMatches, effectiveGames } from "./draw";
 import { type History, buildHistory, matchPlayers, pairKey } from "./history";
 import { drawMexicanoMatches } from "./mexicano";
-import { currentRatings } from "./rating";
-import { textRng } from "./rng";
+import { canGather, fillCourts, gatherNow, liveMatches, reshuffleNewest, trimRounds } from "./mix";
 import { collectTotals } from "./standings";
 import type { Format, Match, Player, PlayerId, Rng, Round, Tournament } from "./types";
 
@@ -16,14 +15,17 @@ export interface NewTournament {
   format: Format;
   courts: string[];
   players: NewPlayer[];
-  /** Сколько раундов американо или микса составить сразу; мексикано всегда начинается с одного. */
+  /** Сколько раундов американо составить сразу; мексикано начинается с одного, а в миксе раундов нет. */
   rounds: number;
 }
 
 export const MIN_PLAYERS = 4;
 
-/** Раунды составляются по одному: следующий зависит от результатов предыдущих. */
-export const drawsRoundByRound = (format: Format) => format === "mexicano";
+/** Расписание известно наперёд. В остальных форматах следующие матчи зависят от результатов предыдущих. */
+export const drawsAhead = (format: Format) => format === "americano";
+
+/** Матчи идут без раундов: следующие собираются, как только освобождаются корты. */
+export const playsNonstop = (format: Format) => format === "mix";
 
 /** Рейтинг игрока влияет на состав матчей. */
 export const usesRatings = (format: Format) => format !== "americano";
@@ -49,9 +51,6 @@ function withRound(tournament: Tournament, index: number, matches: Match[]): Tou
 
 const hasScore = (round: Round) => round.matches.some((match) => match.score !== null);
 
-/** Внесён ли счёт хотя бы одного матча после раунда `index`: турнир ушёл дальше него. */
-export const hasScoreAfter = (tournament: Tournament, index: number) => tournament.rounds.slice(index + 1).some(hasScore);
-
 const partnerKeys = (matches: Match[]) => matches.flatMap((match) => match.teams.map(([a, b]) => pairKey(a, b)));
 
 /** В раунде есть матчи, и во всех внесён счёт. */
@@ -59,17 +58,32 @@ export function isRoundDone(round: Round): boolean {
   return round.matches.length > 0 && round.matches.every((match) => match.score !== null);
 }
 
-/** Раунд, с которого стоит открыть турнир: в мексикано последний, в остальных форматах первый несыгранный. */
+/** Раунд, с которого стоит открыть турнир: в американо первый несыгранный, в остальных форматах последний. */
 export function defaultRound(tournament: Tournament): number {
   const last = tournament.rounds.length - 1;
-  if (drawsRoundByRound(tournament.format)) return last;
+  if (!drawsAhead(tournament.format)) return last;
   const pending = tournament.rounds.findIndex((round) => !isRoundDone(round));
   return pending === -1 ? last : pending;
 }
 
-/** Активные игроки, которым не досталось матча в раунде. */
+/** Матчи, среди которых сейчас меняют состав: в миксе — все идущие, в остальных форматах — матчи раунда. */
+export function matchesInPlay(tournament: Tournament, round: number): Match[] {
+  return playsNonstop(tournament.format) ? liveMatches(tournament) : tournament.rounds[round].matches;
+}
+
+/** Ставит на место матча другой или убирает его, если замены нет. */
+function replaceMatch(tournament: Tournament, match: Match, next: Match | null): Tournament {
+  const rounds = tournament.rounds.map((round) =>
+    round.matches.includes(match)
+      ? { matches: round.matches.flatMap((other) => (other !== match ? [other] : next ? [next] : [])) }
+      : round,
+  );
+  return { ...tournament, rounds: playsNonstop(tournament.format) ? trimRounds(rounds) : rounds };
+}
+
+/** Активные игроки, которым не досталось матча в раунде; в миксе — все, кто сейчас не на корте. */
 export function restingPlayers(tournament: Tournament, round: number): Player[] {
-  const busy = new Set(tournament.rounds[round].matches.flatMap(matchPlayers));
+  const busy = new Set(matchesInPlay(tournament, round).flatMap(matchPlayers));
   return tournament.players.filter((player) => player.active && !busy.has(player.id));
 }
 
@@ -105,19 +119,17 @@ function drawRound(tournament: Tournament, round: number, keep: Match[], rng: Rn
           rng,
           { current: avoid, previous },
         )
-      : drawMatches(history, candidates, courts, rng, {
-          avoidPartners: avoid,
-          // По рейтингу с учётом сыгранных матчей: он точнее стартового.
-          ratings: tournament.format === "mix" ? currentRatings(tournament) : undefined,
-        });
+      : drawMatches(history, candidates, courts, rng, { avoidPartners: avoid });
   return withRound(tournament, round, [...keep, ...drawn]);
 }
 
 /**
  * Раунды после `current`, в которых ещё нет счёта. Их можно составить заново без потерь:
  * раунд `current` идёт прямо сейчас, а раунды до него могли сыграть, не успев внести счёт.
+ * В миксе таких нет: всё, что собрано, уже играется.
  */
 export function openRounds(tournament: Tournament, current: number): number[] {
+  if (playsNonstop(tournament.format)) return [];
   return tournament.rounds.map((_, index) => index).filter((index) => index > current && !hasScore(tournament.rounds[index]));
 }
 
@@ -130,23 +142,6 @@ function redrawRounds(tournament: Tournament, rounds: number[], rng: Rng): Tourn
   return rounds.reduce((result, round) => drawRound(result, round, [], rng), clearRounds(tournament, rounds));
 }
 
-/**
- * Счёт уточняет рейтинги, а микс уравнивает по ним пары, поэтому после доигранного раунда `played` следующие
- * составляются заново. Если в одном из следующих уже есть счёт, турнир ушёл дальше и расписание не меняется.
- * Жребий зависит только от турнира и раунда: телефон и сервер составляют одинаковые пары.
- */
-export function adaptRounds(tournament: Tournament, played: number): Tournament {
-  if (tournament.format !== "mix" || hasScoreAfter(tournament, played) || !isRoundDone(tournament.rounds[played])) return tournament;
-  return redrawRounds(tournament, openRounds(tournament, played), textRng(`${tournament.id}:${played}`));
-}
-
-/** Раунд, после которого микс составит раунд `index` заново; null, если его пары уже не изменятся. */
-export function pendingAdaptation(tournament: Tournament, index: number): number | null {
-  if (tournament.format !== "mix" || hasScoreAfter(tournament, index - 1)) return null;
-  const waiting = tournament.rounds.findIndex((round, i) => i < index && !isRoundDone(round) && !hasScoreAfter(tournament, i));
-  return waiting === -1 ? null : waiting;
-}
-
 export function createTournament(input: NewTournament, rng: Rng): Tournament {
   const players = input.players.map((player, index) => ({
     id: `p${index + 1}`,
@@ -155,7 +150,7 @@ export function createTournament(input: NewTournament, rng: Rng): Tournament {
     credit: 0,
     rating: player.rating,
   }));
-  const roundCount = drawsRoundByRound(input.format) ? 1 : Math.max(1, input.rounds);
+  const roundCount = drawsAhead(input.format) ? Math.max(1, input.rounds) : 1;
   const empty: Tournament = {
     id: Math.floor(rng() * 36 ** 8).toString(36),
     rev: 0,
@@ -165,18 +160,21 @@ export function createTournament(input: NewTournament, rng: Rng): Tournament {
     courts: input.courts,
     players,
     rounds: Array.from({ length: roundCount }, () => ({ matches: [] })),
+    stopped: false,
   };
+  if (playsNonstop(input.format)) return commit(empty, fillCourts(empty));
   return commit(empty, redrawRounds(empty, empty.rounds.map((_, index) => index), rng));
 }
 
-/** Добавляет раунд в конец: американо и микс продолжают перебор пар, мексикано составляет пары по таблице. */
+/** Добавляет раунд в конец: американо продолжает перебор пар, мексикано составляет пары по таблице. */
 export function addRound(tournament: Tournament, rng: Rng): Tournament {
   const extended = { ...tournament, rounds: [...tournament.rounds, { matches: [] }] };
   return commit(tournament, drawRound(extended, extended.rounds.length - 1, [], rng));
 }
 
-/** Заново разводит матчи раунда, в которых ещё нет счёта. */
+/** Заново разводит матчи раунда, в которых ещё нет счёта; в миксе — матчи, собранные последними. */
 export function reshuffleRound(tournament: Tournament, round: number, rng: Rng): Tournament {
+  if (playsNonstop(tournament.format)) return commit(tournament, reshuffleNewest(tournament, rng));
   const matches = tournament.rounds[round].matches;
   const scored = matches.filter((match) => match.score !== null);
   const avoid = new Set(partnerKeys(matches.filter((match) => match.score === null)));
@@ -184,12 +182,14 @@ export function reshuffleRound(tournament: Tournament, round: number, rng: Rng):
 }
 
 export function canAddMatchFromResting(tournament: Tournament, round: number): boolean {
+  if (playsNonstop(tournament.format)) return canGather(tournament);
   const hasFreeCourt = freeCourts(tournament, tournament.rounds[round].matches).length > 0;
   return hasFreeCourt && restingPlayers(tournament, round).length >= 4;
 }
 
 /** Собирает ещё матчи из отдыхающих на свободные корты, не трогая остальные матчи раунда. */
 export function addMatchFromResting(tournament: Tournament, round: number, rng: Rng): Tournament {
+  if (playsNonstop(tournament.format)) return commit(tournament, gatherNow(tournament, rng));
   return commit(tournament, drawRound(tournament, round, tournament.rounds[round].matches, rng));
 }
 
@@ -198,6 +198,7 @@ export function addMatchFromResting(tournament: Tournament, round: number, rng: 
  * или опоздавший игрок выходит на корт без отдельной команды. Раунд, где весь счёт внесён, не меняется.
  */
 export function seatResting(tournament: Tournament, round: number, rng: Rng): Tournament {
+  if (playsNonstop(tournament.format)) return fillCourts(tournament);
   if (isRoundDone(tournament.rounds[round]) || !canAddMatchFromResting(tournament, round)) return tournament;
   return addMatchFromResting(tournament, round, rng);
 }
@@ -223,29 +224,18 @@ export function addPlayers(tournament: Tournament, added: NewPlayer[], rng: Rng,
   return commit(tournament, redrawRounds({ ...tournament, players }, open, rng));
 }
 
-/**
- * Меняет имя и стартовый рейтинг игрока. В миксе от рейтинга зависит, какие пары равны,
- * поэтому после его смены раунды после `current` без счёта составляются заново.
- */
-export function updatePlayer(
-  tournament: Tournament,
-  id: PlayerId,
-  changes: Partial<NewPlayer>,
-  rng: Rng,
-  current: number,
-): Tournament {
-  const before = tournament.players.find((player) => player.id === id);
+/** Меняет имя и стартовый рейтинг игрока. Составленные матчи не меняются: новый рейтинг учтут следующие. */
+export function updatePlayer(tournament: Tournament, id: PlayerId, changes: Partial<NewPlayer>): Tournament {
   const players = tournament.players.map((player) => (player.id === id ? { ...player, ...changes } : player));
-  const rerated = changes.rating !== undefined && changes.rating !== before?.rating;
-  if (tournament.format !== "mix" || !rerated) return touch(tournament, { players });
-  return commit(tournament, redrawRounds({ ...tournament, players }, openRounds(tournament, current), rng));
+  return touch(tournament, { players });
 }
 
-/** Есть ли у игрока матчи с внесённым счётом: такого игрока можно убрать из игры, но не удалить. */
+/** Есть ли у игрока сыгранные матчи: такого игрока можно убрать из игры, но не удалить. */
 export function hasResults(tournament: Tournament, id: PlayerId): boolean {
-  return tournament.rounds.some((round) =>
-    round.matches.some((match) => match.score !== null && matchPlayers(match).includes(id)),
-  );
+  // В миксе матч без счёта, который уже не идёт, тоже сыгран: счёт в нём стёрли или не внесли.
+  const live = playsNonstop(tournament.format) ? liveMatches(tournament) : null;
+  const isPlayed = (match: Match) => match.score !== null || (live !== null && !live.includes(match));
+  return tournament.rounds.some((round) => round.matches.some((match) => isPlayed(match) && matchPlayers(match).includes(id)));
 }
 
 /** Возвращает игрока в жеребьёвку и составляет заново раунды после `current`, в которых нет счёта. */
@@ -275,27 +265,23 @@ function replaceInMatch(match: Match, from: PlayerId, to: PlayerId): Match {
  * с наименьшим числом матчей, а если отдыхающих нет, матч снимается.
  */
 function vacate(tournament: Tournament, round: number, id: PlayerId, rng: Rng) {
-  const matches = tournament.rounds[round].matches;
-  const match = matches.find((candidate) => candidate.score === null && matchPlayers(candidate).includes(id));
+  const match = matchesInPlay(tournament, round).find((candidate) => candidate.score === null && matchPlayers(candidate).includes(id));
   if (!match) return { tournament, outcome: { kind: "not-in-match" } as DeactivationOutcome };
 
   const resting = restingPlayers(tournament, round).filter((player) => player.id !== id);
   if (resting.length === 0) {
-    const rest = matches.filter((candidate) => candidate !== match);
     const outcome: DeactivationOutcome = { kind: "match-cancelled", court: match.court };
-    return { tournament: withRound(tournament, round, rest), outcome };
+    return { tournament: replaceMatch(tournament, match, null), outcome };
   }
   const [substitute] = byPriority(historyAround(tournament.rounds, round, []), resting, rng);
-  const replaced = matches.map((candidate) =>
-    candidate === match ? replaceInMatch(candidate, id, substitute.id) : candidate,
-  );
   const outcome: DeactivationOutcome = { kind: "substituted", by: substitute.id, court: match.court };
-  return { tournament: withRound(tournament, round, replaced), outcome };
+  return { tournament: replaceMatch(tournament, match, replaceInMatch(match, id, substitute.id)), outcome };
 }
 
 /**
  * Выводит игрока из жеребьёвки. В раундах начиная с `from` его место в матчах без счёта
  * освобождается, раунды после `current` без счёта составляются заново уже без него.
+ * В миксе место освобождается в идущем матче, а на снятый матч собираются свободные, если их хватает.
  */
 function bench(tournament: Tournament, id: PlayerId, rng: Rng, from: number, current: number) {
   const open = openRounds(tournament, current);
@@ -303,6 +289,10 @@ function bench(tournament: Tournament, id: PlayerId, rng: Rng, from: number, cur
     ...tournament,
     players: tournament.players.map((player) => (player.id === id ? { ...player, active: false } : player)),
   };
+  if (playsNonstop(tournament.format)) {
+    const step = vacate(result, current, id, rng);
+    return { tournament: fillCourts(step.tournament), outcome: step.outcome };
+  }
   let outcome: DeactivationOutcome = { kind: "not-in-match" };
   for (let round = from; round < result.rounds.length; round++) {
     if (open.includes(round)) continue;
@@ -336,7 +326,7 @@ export function removePlayer(tournament: Tournament, id: PlayerId, rng: Rng, cur
 
 /** Игроки раунда, которых ещё можно переставлять: счёт их матча не внесён. */
 export function movablePlayers(tournament: Tournament, round: number): Set<PlayerId> {
-  const matches = tournament.rounds[round].matches;
+  const matches = matchesInPlay(tournament, round);
   const scored = new Set(matches.filter((match) => match.score !== null).flatMap(matchPlayers));
   // Выбывший остаётся в матче раунда, который пропустили: оттуда его тоже нужно уметь заменить.
   const waiting = new Set(matches.filter((match) => match.score === null).flatMap(matchPlayers));
@@ -352,10 +342,13 @@ export function swapPlayers(tournament: Tournament, round: number, a: PlayerId, 
   const movable = movablePlayers(tournament, round);
   if (a === b || !movable.has(a) || !movable.has(b)) return tournament;
   const swap = (id: PlayerId) => (id === a ? b : id === b ? a : id);
-  const matches = tournament.rounds[round].matches.map((match) =>
-    match.score === null ? { ...match, teams: match.teams.map((team) => team.map(swap)) as Match["teams"] } : match,
-  );
-  return commit(tournament, withRound(tournament, round, matches));
+  const swapped = matchesInPlay(tournament, round)
+    .filter((match) => match.score === null && matchPlayers(match).some((id) => id === a || id === b))
+    .reduce(
+      (result, match) => replaceMatch(result, match, { ...match, teams: match.teams.map((team) => team.map(swap)) as Match["teams"] }),
+      tournament,
+    );
+  return commit(tournament, swapped);
 }
 
 export function setScore(

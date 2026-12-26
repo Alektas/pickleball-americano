@@ -405,19 +405,6 @@ button:disabled {
   margin: 0 var(--s1) var(--s3);
 }
 
-/* Кнопка внутри строки: область нажатия выше текста, но строку не раздвигает. */
-.hint__action {
-  margin: calc(-1 * var(--s3)) calc(-1 * var(--s2));
-  padding: var(--s3) var(--s2);
-  border: 0;
-  background: none;
-  color: var(--ink);
-  font: inherit;
-  font-weight: 600;
-  text-decoration: underline;
-  text-underline-offset: 3px;
-}
-
 /* Предупреждение о том, к какому раунду применятся изменения состава. */
 .notice {
   display: grid;
@@ -767,6 +754,11 @@ button:disabled {
   flex: 1 1 auto;
 }
 
+/* Переключатель сразу под заголовком экрана: до списка под ним остаётся обычный отступ. */
+.segmented--lead {
+  margin-bottom: var(--s4);
+}
+
 .stepper {
   display: flex;
   align-items: center;
@@ -1027,6 +1019,22 @@ button:disabled {
   white-space: nowrap;
 }
 
+/* Свободный корт в списке идущих матчей: пунктир отличает его от карточки матча. */
+.match--empty {
+  border: 1px dashed var(--edge);
+  background: none;
+  color: var(--dim);
+  font-size: 15px;
+}
+
+.match--empty p {
+  margin: 0 2px;
+}
+
+.match--empty .btn {
+  margin-top: var(--s3);
+}
+
 .match__waiting {
   color: var(--amber);
 }
@@ -1209,6 +1217,11 @@ button.scorebox:active {
   flex: 1 1 auto;
   gap: 6px;
   padding: 0 10px;
+}
+
+/* Обе кнопки второстепенные, и главной сверху быть не из чего: порядок остаётся прямым. */
+.round-actions--ordered {
+  flex-wrap: wrap;
 }
 
 .empty {
@@ -2003,6 +2016,11 @@ button.player__main:active {
 
   .matches {
     grid-template-columns: repeat(auto-fill, minmax(340px, 1fr));
+    align-items: start;
+  }
+
+  .segmented--lead {
+    max-width: 420px;
   }
 
   .rounds {

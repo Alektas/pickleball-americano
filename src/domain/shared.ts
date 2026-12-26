@@ -1,6 +1,7 @@
 import { matchPlayers } from "./history";
+import { fillCourts, liveMatches, reopenMatch, trimRounds } from "./mix";
 import { isObject, parseTournament } from "./parse";
-import { adaptRounds, isRoundDone } from "./tournament";
+import { playsNonstop } from "./tournament";
 import type { Match, Round, Team, Tournament } from "./types";
 
 /**
@@ -27,12 +28,17 @@ export interface ScoreEdit {
 export interface LineupEdit {
   kind: "lineup";
   tournament: Tournament;
+  /**
+   * Матчи микса, которые шли на экране организатора до правки. По ним видно, какой матч он снял сам,
+   * а какой собрали на сервере, пока правка была в пути.
+   */
+  seen?: Array<[Team, Team]>;
 }
 
 export type Edit = ScoreEdit | LineupEdit;
 
 export type Outcome =
-  /** `kept` — раунды, оставшиеся прежними: в них есть счёт матча, которого нет в новом составе. */
+  /** `kept` — раунды, оставшиеся прежними: в них есть счёт матча, которого нет в новом составе. В миксе — раунды сыгранных матчей, замена в которых опоздала. */
   | { kind: "applied"; kept: number[] }
   /** Счёт матча успели внести или исправить: правка ждёт решения вносившего. */
   | { kind: "conflict"; current: Score }
@@ -53,15 +59,100 @@ function applyScore(tournament: Tournament, edit: ScoreEdit): { tournament: Tour
   // Правку повторяют после обрыва связи, не зная, дошла ли она: второй раз она ничего не меняет.
   if (sameScore(target.score, edit.score)) return { tournament, outcome: { kind: "applied", kept: [] } };
   if (!sameScore(target.score, edit.was)) return { tournament, outcome: { kind: "conflict", current: target.score } };
+  const updated = { ...target, score: edit.score };
   const rounds = tournament.rounds.map((round, index) =>
-    index === edit.round
-      ? { matches: round.matches.map((match) => (match === target ? { ...match, score: edit.score } : match)) }
-      : round,
+    index === edit.round ? { matches: round.matches.map((match) => (match === target ? updated : match)) } : round,
   );
   const scored = { ...tournament, rounds, rev: tournament.rev + 1 };
-  // Исправление счёта расписание не меняет: по нему, возможно, уже играют.
-  const next = target.score === null ? adaptRounds(scored, edit.round) : scored;
-  return { tournament: next, outcome: { kind: "applied", kept: [] } };
+  return { tournament: playsNonstop(tournament.format) ? moveOn(scored, target, updated) : scored, outcome: { kind: "applied", kept: [] } };
+}
+
+/** Микс после счёта: доигранный матч освобождает корт, стёртый по ошибке возвращается, исправленный ничего не меняет. */
+function moveOn(tournament: Tournament, before: Match, after: Match): Tournament {
+  if (after.score === null) return fillCourts(reopenMatch(tournament, after));
+  return before.score === null ? fillCourts(tournament) : tournament;
+}
+
+/** Правка состава, которая превращает турнир `before` в `next`. */
+export function lineupEdit(before: Tournament, next: Tournament): LineupEdit {
+  const edit: LineupEdit = { kind: "lineup", tournament: next };
+  return playsNonstop(next.format) ? { ...edit, seen: liveMatches(before).map((match) => match.teams) } : edit;
+}
+
+/** Правки, которые превращают `before` в `after`: сначала счёт, потом состав. Счёт из правки состава сервер не берёт. */
+export function editsBetween(before: Tournament, after: Tournament): Edit[] {
+  const edits: Edit[] = [];
+  let state = before;
+  after.rounds.forEach(({ matches }, round) => {
+    for (const { teams, score } of matches) {
+      // Счёт микса собирает новые матчи, поэтому матч ищется в турнире, где уже учтены предыдущие правки.
+      const target = findMatch(state, round, teams);
+      if (!target || sameScore(target.score, score)) continue;
+      const edit: ScoreEdit = { kind: "score", round, teams, was: target.score, score };
+      edits.push(edit);
+      state = applyEdit(state, edit).tournament;
+    }
+  });
+  return [...edits, lineupEdit(state, after)];
+}
+
+/** Собирает итог правки состава: сыгравший, но удалённый из списка возвращается выбывшим, иначе матч остался бы без имени. */
+function withLineup(current: Tournament, incoming: Tournament, rounds: Round[]): Tournament {
+  const known = new Set(incoming.players.map((player) => player.id));
+  const needed = new Set(rounds.flatMap((round) => round.matches.flatMap(matchPlayers)));
+  const returned = current.players
+    .filter((player) => needed.has(player.id) && !known.has(player.id))
+    .map((player) => ({ ...player, active: false }));
+  return { ...incoming, players: [...incoming.players, ...returned], rounds, rev: Math.max(current.rev, incoming.rev) + 1 };
+}
+
+/**
+ * Правка состава в миксе. Сыгранное остаётся как есть, а идущие матчи берутся от организатора; матчи, которых он
+ * не видел, остаются на кортах, если не спорят с его правкой за корт или игрока.
+ */
+function applyMixLineup(current: Tournament, { tournament: incoming, seen = [] }: LineupEdit): { tournament: Tournament; outcome: Outcome } {
+  const wasSeen = (match: Match) => seen.some((teams) => sameTeams(teams, match.teams));
+  const live = liveMatches(current);
+  const incomingLive = liveMatches(incoming);
+  const rounds = current.rounds.map((round): Round => ({ matches: round.matches.filter((match) => !live.includes(match)) }));
+  const active = new Set(incoming.players.filter((player) => player.active).map((player) => player.id));
+  const taken: Match[] = [];
+  const kept = new Set<number>();
+
+  const accept = (index: number, match: Match) => {
+    while (rounds.length <= index) rounds.push({ matches: [] });
+    rounds[index].matches.push({ ...match, score: null });
+    taken.push(match);
+  };
+  const isFree = (match: Match) =>
+    match.court < incoming.courts.length &&
+    matchPlayers(match).every((id) => active.has(id)) &&
+    !taken.some((other) => other.court === match.court || matchPlayers(other).some((id) => matchPlayers(match).includes(id)));
+
+  incoming.rounds.forEach(({ matches }, index) => {
+    for (const match of matches.filter((candidate) => incomingLive.includes(candidate))) {
+      const mine = findMatch(current, index, match.teams);
+      if (mine) {
+        if (live.includes(mine)) accept(index, match);
+        continue;
+      }
+      // Матч был на экране, но на сервере его уже сняли: там стёрли счёт, после которого он собран.
+      if (wasSeen(match)) continue;
+      const sameCourt = current.rounds[index]?.matches.find((other) => other.court === match.court);
+      if (sameCourt && live.includes(sameCourt)) accept(index, match);
+      else if (sameCourt && wasSeen(sameCourt)) kept.add(index);
+      else accept(Math.max(index, current.rounds.length), match);
+    }
+  });
+  current.rounds.forEach(({ matches }, index) => {
+    for (const match of matches) if (live.includes(match) && !wasSeen(match) && isFree(match)) accept(index, match);
+  });
+
+  const sorted = rounds.map(({ matches }) => ({ matches: [...matches].sort((x, y) => x.court - y.court) }));
+  return {
+    tournament: fillCourts(withLineup(current, incoming, trimRounds(sorted))),
+    outcome: { kind: "applied", kept: [...kept] },
+  };
 }
 
 const sameLineup = (x: Round, y: Round | undefined) =>
@@ -88,31 +179,12 @@ function applyLineup(current: Tournament, incoming: Tournament): { tournament: T
     return { matches: next.matches.map((match) => ({ ...match, score: findMatch(current, index, match.teams)?.score ?? null })) };
   });
 
-  const known = new Set(incoming.players.map((player) => player.id));
-  const needed = new Set(rounds.flatMap((round) => round.matches.flatMap(matchPlayers)));
-  // Удалённый из списка, но успевший сыграть возвращается выбывшим: без него матч остался бы без имени.
-  const returned = current.players
-    .filter((player) => needed.has(player.id) && !known.has(player.id))
-    .map((player) => ({ ...player, active: false }));
-
-  const rev = Math.max(current.rev, incoming.rev) + 1;
-  return {
-    tournament: { ...incoming, players: [...incoming.players, ...returned], rounds, rev },
-    outcome: { kind: "applied", kept },
-  };
-}
-
-/** Раунд, после которого микс составил следующие раунды заново; null, если расписание изменилось не из-за счёта. */
-export function adaptedRound(before: Tournament, after: Tournament): number | null {
-  if (after.format !== "mix" || before.rounds.length !== after.rounds.length) return null;
-  const finished = after.rounds.flatMap((round, index) => (isRoundDone(round) && !isRoundDone(before.rounds[index]) ? [index] : []));
-  if (finished.length !== 1) return null;
-  const changed = after.rounds.some((round, index) => index > finished[0] && !sameLineup(round, before.rounds[index]));
-  return changed ? finished[0] : null;
+  return { tournament: withLineup(current, incoming, rounds), outcome: { kind: "applied", kept } };
 }
 
 export function applyEdit(tournament: Tournament, edit: Edit): { tournament: Tournament; outcome: Outcome } {
-  return edit.kind === "score" ? applyScore(tournament, edit) : applyLineup(tournament, edit.tournament);
+  if (edit.kind === "score") return applyScore(tournament, edit);
+  return playsNonstop(tournament.format) ? applyMixLineup(tournament, edit) : applyLineup(tournament, edit.tournament);
 }
 
 /** Может ли роль внести такую правку. */
@@ -134,18 +206,22 @@ function isScore(value: unknown): value is Score {
 const isTeam = (value: unknown): value is Team =>
   Array.isArray(value) && value.length === 2 && value.every((id) => typeof id === "string");
 
+const isTeams = (value: unknown): value is [Team, Team] => Array.isArray(value) && value.length === 2 && value.every(isTeam);
+
 /** Читает правку, пришедшую по сети или из хранилища; повреждённая превращается в null. */
 export function parseEdit(value: unknown): Edit | null {
   if (!isObject(value)) return null;
   if (value.kind === "lineup") {
     const tournament = parseTournament(value.tournament);
-    return tournament && { kind: "lineup", tournament };
+    if (!tournament) return null;
+    if (value.seen === undefined) return { kind: "lineup", tournament };
+    return Array.isArray(value.seen) && value.seen.every(isTeams) ? { kind: "lineup", tournament, seen: value.seen } : null;
   }
   if (value.kind !== "score") return null;
   const { round, teams, was, score } = value;
   if (typeof round !== "number" || !Number.isInteger(round) || round < 0) return null;
-  if (!Array.isArray(teams) || teams.length !== 2 || !teams.every(isTeam) || !isScore(was) || !isScore(score)) return null;
-  return { kind: "score", round, teams: teams as [Team, Team], was, score };
+  if (!isTeams(teams) || !isScore(was) || !isScore(score)) return null;
+  return { kind: "score", round, teams, was, score };
 }
 
 /** Телефон → сервер. Кроме них телефон шлёт строку `PING`, на которую отвечает сама площадка. */
