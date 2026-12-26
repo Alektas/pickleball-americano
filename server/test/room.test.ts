@@ -1,27 +1,30 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createTestHarness } from "wrangler";
 import { seededRng } from "../../src/domain/rng";
-import { type ClientMessage, type NewRoom, PING, PONG, type ScoreEdit, type ServerMessage } from "../../src/domain/shared";
+import { type ClientMessage, type NewRoom, PING, PONG, type ScoreEdit, type ServerMessage, applyEdit } from "../../src/domain/shared";
 import { createTournament, deactivatePlayer } from "../../src/domain/tournament";
-import type { Tournament } from "../../src/domain/types";
+import type { Format, Tournament } from "../../src/domain/types";
 
 const ORIGIN = "https://alektas.github.io";
 
-const tournament: Tournament = createTournament(
-  {
-    name: "Суббота",
-    format: "mix",
-    courts: ["Корт 1", "Корт 2"],
-    players: Array.from({ length: 9 }, (_, i) => ({ name: `Игрок ${i + 1}`, rating: 3 + i / 10 })),
-    rounds: 4,
-  },
-  seededRng(1),
-);
+const start = (format: Format): Tournament =>
+  createTournament(
+    {
+      name: "Суббота",
+      format,
+      courts: ["Корт 1", "Корт 2"],
+      players: Array.from({ length: 9 }, (_, i) => ({ name: `Игрок ${i + 1}`, rating: 3 + i / 10 })),
+      rounds: 4,
+    },
+    seededRng(1),
+  );
 
-const scoreEdit = (match: number, was: ScoreEdit["was"], score: ScoreEdit["score"], round = 0): ScoreEdit => ({
+const tournament = start("americano");
+
+const scoreEdit = (match: number, was: ScoreEdit["was"], score: ScoreEdit["score"], round = 0, from = tournament): ScoreEdit => ({
   kind: "score",
   round,
-  teams: tournament.rounds[round].matches[match].teams,
+  teams: from.rounds[round].matches[match].teams,
   was,
   score,
 });
@@ -147,6 +150,22 @@ describe("сервер общего ввода счёта", () => {
       matches.map((_, index) => [11, index % 10]),
     );
     for (const phone of [...phones, late]) phone.socket.close();
+  });
+
+  it("в миксе после доигранного раунда рассылает следующие раунды такими же, какими их составил телефон", async () => {
+    const mix = start("mix");
+    const edits = [scoreEdit(0, null, [11, 2], 0, mix), scoreEdit(1, null, [3, 11], 0, mix)];
+    const onPhone = edits.reduce((state, edit) => applyEdit(state, edit).tournament, mix);
+    expect(onPhone.rounds.slice(1)).not.toEqual(mix.rounds.slice(1));
+
+    const own = (await (await create(base, JSON.stringify(mix))).json()) as NewRoom;
+    const scorer = await Phone.open(base, own.id, own.keys.scorer);
+    const viewer = await Phone.open(base, own.id, own.keys.viewer);
+    await Promise.all([scorer.next(), viewer.next()]);
+    edits.forEach((edit, index) => scorer.say({ type: "edit", id: `m${index}`, edit }));
+    await viewer.next();
+    expect(await viewer.next()).toEqual({ type: "state", tournament: onPhone });
+    for (const phone of [scorer, viewer]) phone.socket.close();
   });
 
   it("не принимает состав от помощника, счёт от зрителя и чужой турнир", async () => {

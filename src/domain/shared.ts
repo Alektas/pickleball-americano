@@ -1,5 +1,6 @@
 import { matchPlayers } from "./history";
 import { isObject, parseTournament } from "./parse";
+import { adaptRounds, isRoundDone } from "./tournament";
 import type { Match, Round, Team, Tournament } from "./types";
 
 /**
@@ -57,7 +58,10 @@ function applyScore(tournament: Tournament, edit: ScoreEdit): { tournament: Tour
       ? { matches: round.matches.map((match) => (match === target ? { ...match, score: edit.score } : match)) }
       : round,
   );
-  return { tournament: { ...tournament, rounds, rev: tournament.rev + 1 }, outcome: { kind: "applied", kept: [] } };
+  const scored = { ...tournament, rounds, rev: tournament.rev + 1 };
+  // Исправление счёта расписание не меняет: по нему, возможно, уже играют.
+  const next = target.score === null ? adaptRounds(scored, edit.round) : scored;
+  return { tournament: next, outcome: { kind: "applied", kept: [] } };
 }
 
 const sameLineup = (x: Round, y: Round | undefined) =>
@@ -96,6 +100,15 @@ function applyLineup(current: Tournament, incoming: Tournament): { tournament: T
     tournament: { ...incoming, players: [...incoming.players, ...returned], rounds, rev },
     outcome: { kind: "applied", kept },
   };
+}
+
+/** Раунд, после которого микс составил следующие раунды заново; null, если расписание изменилось не из-за счёта. */
+export function adaptedRound(before: Tournament, after: Tournament): number | null {
+  if (after.format !== "mix" || before.rounds.length !== after.rounds.length) return null;
+  const finished = after.rounds.flatMap((round, index) => (isRoundDone(round) && !isRoundDone(before.rounds[index]) ? [index] : []));
+  if (finished.length !== 1) return null;
+  const changed = after.rounds.some((round, index) => index > finished[0] && !sameLineup(round, before.rounds[index]));
+  return changed ? finished[0] : null;
 }
 
 export function applyEdit(tournament: Tournament, edit: Edit): { tournament: Tournament; outcome: Outcome } {

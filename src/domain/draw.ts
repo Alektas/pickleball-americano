@@ -47,42 +47,53 @@ function shuffled<T>(items: T[], rng: Rng): T[] {
   return result;
 }
 
-type GroupCost = (order: PlayerId[], group: number) => number;
+/** Расстановка: номера игроков, по четыре подряд на корт, первые двое против вторых двоих. */
+type Order = number[];
+type GroupCost = (order: Order, group: number) => number;
 
 /**
  * Цена четвёрки: повтор напарника дороже повтора соперника, и цена растёт с числом повторов.
  * Когда заданы рейтинги, матч с разницей сил пар сверх допуска стоит дороже любых повторов.
+ * Цены всех пар посчитаны заранее: перебор спрашивает их сотни тысяч раз.
  */
 function makeGroupCost(
+  ids: PlayerId[],
   history: History,
   avoidPartners: ReadonlySet<string>,
   ratings?: ReadonlyMap<PlayerId, number>,
 ): GroupCost {
-  const partner = (a: PlayerId, b: PlayerId) => {
-    const key = pairKey(a, b);
-    const repeats = history.partners.get(key) ?? 0;
-    return PARTNER_WEIGHT * repeats * repeats + (avoidPartners.has(key) ? SAME_PAIR_WEIGHT : 0);
-  };
-  const opponent = (a: PlayerId, b: PlayerId) => {
-    const repeats = history.opponents.get(pairKey(a, b)) ?? 0;
-    return OPPONENT_WEIGHT * repeats * repeats;
-  };
-  const imbalance = (a: PlayerId, b: PlayerId, c: PlayerId, d: PlayerId) => {
-    if (!ratings) return 0;
-    const rating = (id: PlayerId) => ratings.get(id) ?? DEFAULT_RATING;
-    const gap = Math.abs(rating(a) + rating(b) - rating(c) - rating(d));
+  const size = ids.length;
+  const partner = new Float64Array(size * size);
+  const opponent = new Float64Array(size * size);
+  ids.forEach((a, i) =>
+    ids.forEach((b, j) => {
+      const key = pairKey(a, b);
+      const together = history.partners.get(key) ?? 0;
+      const against = history.opponents.get(key) ?? 0;
+      partner[i * size + j] = PARTNER_WEIGHT * together * together + (avoidPartners.has(key) ? SAME_PAIR_WEIGHT : 0);
+      opponent[i * size + j] = OPPONENT_WEIGHT * against * against;
+    }),
+  );
+  const rating = ratings && ids.map((id) => ratings.get(id) ?? DEFAULT_RATING);
+  const imbalance = (a: number, b: number, c: number, d: number) => {
+    if (!rating) return 0;
+    const gap = Math.abs(rating[a] + rating[b] - rating[c] - rating[d]);
     const excess = Math.max(0, gap - BALANCE_TOLERANCE);
     return FINE_BALANCE_WEIGHT * gap * gap + IMBALANCE_WEIGHT * excess * excess;
   };
   return (order, group) => {
-    const [a, b, c, d] = order.slice(group * 4, group * 4 + 4);
-    const repeats = partner(a, b) + partner(c, d) + opponent(a, c) + opponent(a, d) + opponent(b, c) + opponent(b, d);
-    return repeats + imbalance(a, b, c, d);
+    const a = order[group * 4];
+    const b = order[group * 4 + 1];
+    const c = order[group * 4 + 2];
+    const d = order[group * 4 + 3];
+    const partners = partner[a * size + b] + partner[c * size + d];
+    const opponents = opponent[a * size + c] + opponent[a * size + d] + opponent[b * size + c] + opponent[b * size + d];
+    return partners + opponents + imbalance(a, b, c, d);
   };
 }
 
 /** Меняет игроков местами, пока это удешевляет расстановку; возвращает итоговую цену. */
-function improve(order: PlayerId[], cost: GroupCost): number {
+function improve(order: Order, cost: GroupCost): number {
   const groups = order.length / 4;
   let total = 0;
   for (let g = 0; g < groups; g++) total += cost(order, g);
@@ -111,11 +122,12 @@ function improve(order: PlayerId[], cost: GroupCost): number {
 }
 
 /** Делит игроков на четвёрки «пара против пары» с наименьшим числом повторов. */
-function arrange(ids: PlayerId[], cost: GroupCost, rng: Rng): PlayerId[] {
-  let best: PlayerId[] = [];
+function arrange(size: number, cost: GroupCost, rng: Rng): Order {
+  const all = Array.from({ length: size }, (_, index) => index);
+  let best: Order = [];
   let bestCost = Infinity;
   for (let attempt = 0; attempt < RESTARTS && bestCost > 0; attempt++) {
-    const order = shuffled(ids, rng);
+    const order = shuffled(all, rng);
     const total = improve(order, cost);
     if (total < bestCost) {
       best = order;
@@ -149,8 +161,8 @@ export function drawMatches(
   const chosen = byPriority(history, candidates, rng)
     .slice(0, matchCount * 4)
     .map((player) => player.id);
-  const cost = makeGroupCost(history, options.avoidPartners ?? new Set(), options.ratings);
-  const order = arrange(chosen, cost, rng);
+  const cost = makeGroupCost(chosen, history, options.avoidPartners ?? new Set(), options.ratings);
+  const order = arrange(chosen.length, cost, rng).map((index) => chosen[index]);
 
   return courts.slice(0, matchCount).map((court, index) => {
     const [a, b, c, d] = order.slice(index * 4, index * 4 + 4);

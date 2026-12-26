@@ -9,6 +9,7 @@ import {
   canAddMatchFromResting,
   courtName,
   isRoundDone,
+  pendingAdaptation,
   reshuffleRound,
   restingPlayers,
 } from "../domain/tournament";
@@ -140,7 +141,7 @@ interface RoundScreenProps {
 }
 
 export function RoundScreen({ onOpenPlayers, onOpenTable }: RoundScreenProps) {
-  const { tournament, readOnly, canScore, room, apply, saveScore, isWaiting, say, roundIndex: shown, showRound } = useApp();
+  const { tournament, readOnly, canScore, room, apply, saveScore, replacedPairs, isWaiting, say, roundIndex: shown, showRound } = useApp();
   const [picked, setPicked] = useState<PlayerId | null>(null);
   // Матч помнится по составу и счёту на экране: пока окно открыто, раунд могли изменить с другого телефона.
   const [scoring, setScoring] = useState<Pick<ScoreEdit, "round" | "teams" | "was"> | null>(null);
@@ -156,6 +157,7 @@ export function RoundScreen({ onOpenPlayers, onOpenTable }: RoundScreenProps) {
   const unscoredTotal = tournament.rounds.flatMap((item) => item.matches).filter((match) => match.score === null).length;
   const activeCount = tournament.players.filter((player) => player.active).length;
   const roundDone = round.matches.length > 0 && unscored === 0;
+  const adaptsAfter = pendingAdaptation(tournament, shown);
   // Расписание американо сыграно целиком: дальше смотрят итоги, а новый раунд добавляют по желанию.
   const finished = !mexicano && shown === last && tournament.rounds.every(isRoundDone);
   const scoredMatch = scoring === null ? undefined : findMatch(tournament, scoring.round, scoring.teams);
@@ -174,7 +176,7 @@ export function RoundScreen({ onOpenPlayers, onOpenTable }: RoundScreenProps) {
   useEffect(() => {
     if (!matchGone) return;
     setScoring(null);
-    say("Организатор изменил состав этого матча.");
+    say("Состав этого матча изменился, счёт не сохранён.");
   }, [matchGone, say]);
 
   /** Новый раунд открывается с заголовка: кнопка перехода стоит внизу, и без прокрутки смена раунда незаметна. */
@@ -225,6 +227,21 @@ export function RoundScreen({ onOpenPlayers, onOpenTable }: RoundScreenProps) {
             );
           })}
         </nav>
+      )}
+
+      {adaptsAfter !== null && round.matches.length > 0 && (
+        <p className="hint hint--lead">
+          Пары ещё могут измениться: они подстроятся под счёт раунда&nbsp;{adaptsAfter + 1}.
+        </p>
+      )}
+
+      {replacedPairs?.played === shown - 1 && (
+        <p className="hint hint--lead">
+          Пары подобраны заново по счёту раунда&nbsp;{shown}.{" "}
+          <button type="button" className="hint__action" onClick={replacedPairs.restore}>
+            Вернуть прежние
+          </button>
+        </p>
       )}
 
       {round.matches.length === 0 ? (

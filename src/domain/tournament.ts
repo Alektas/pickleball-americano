@@ -2,6 +2,7 @@ import { byPriority, drawMatches, effectiveGames } from "./draw";
 import { type History, buildHistory, matchPlayers, pairKey } from "./history";
 import { drawMexicanoMatches } from "./mexicano";
 import { currentRatings } from "./rating";
+import { textRng } from "./rng";
 import { collectTotals } from "./standings";
 import type { Format, Match, Player, PlayerId, Rng, Round, Tournament } from "./types";
 
@@ -47,6 +48,9 @@ function withRound(tournament: Tournament, index: number, matches: Match[]): Tou
 }
 
 const hasScore = (round: Round) => round.matches.some((match) => match.score !== null);
+
+/** Внесён ли счёт хотя бы одного матча после раунда `index`: турнир ушёл дальше него. */
+export const hasScoreAfter = (tournament: Tournament, index: number) => tournament.rounds.slice(index + 1).some(hasScore);
 
 const partnerKeys = (matches: Match[]) => matches.flatMap((match) => match.teams.map(([a, b]) => pairKey(a, b)));
 
@@ -124,6 +128,23 @@ function clearRounds(tournament: Tournament, rounds: number[]): Tournament {
 /** Составляет заново перечисленные раунды по порядку: каждый учитывает уже составленные. */
 function redrawRounds(tournament: Tournament, rounds: number[], rng: Rng): Tournament {
   return rounds.reduce((result, round) => drawRound(result, round, [], rng), clearRounds(tournament, rounds));
+}
+
+/**
+ * Счёт уточняет рейтинги, а микс уравнивает по ним пары, поэтому после доигранного раунда `played` следующие
+ * составляются заново. Если в одном из следующих уже есть счёт, турнир ушёл дальше и расписание не меняется.
+ * Жребий зависит только от турнира и раунда: телефон и сервер составляют одинаковые пары.
+ */
+export function adaptRounds(tournament: Tournament, played: number): Tournament {
+  if (tournament.format !== "mix" || hasScoreAfter(tournament, played) || !isRoundDone(tournament.rounds[played])) return tournament;
+  return redrawRounds(tournament, openRounds(tournament, played), textRng(`${tournament.id}:${played}`));
+}
+
+/** Раунд, после которого микс составит раунд `index` заново; null, если его пары уже не изменятся. */
+export function pendingAdaptation(tournament: Tournament, index: number): number | null {
+  if (tournament.format !== "mix" || hasScoreAfter(tournament, index - 1)) return null;
+  const waiting = tournament.rounds.findIndex((round, i) => i < index && !isRoundDone(round) && !hasScoreAfter(tournament, i));
+  return waiting === -1 ? null : waiting;
 }
 
 export function createTournament(input: NewTournament, rng: Rng): Tournament {

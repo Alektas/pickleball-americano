@@ -31,6 +31,8 @@ export interface AppApi {
   apply(next: Tournament, notice?: string): void;
   /** Вносит счёт матча; `was` — счёт, который был на экране, когда его начали вносить. */
   saveScore(round: number, teams: Match["teams"], was: Score, score: Score): void;
+  /** Пары, которые микс заменил после раунда `played`. Есть, пока по новым ничего не сыграли и состав не меняли. */
+  replacedPairs: { played: number; restore(): void } | null;
   /** Счёт матча внесён на этом телефоне и ждёт связи. */
   isWaiting(round: number, match: Match): boolean;
   say(text: string): void;

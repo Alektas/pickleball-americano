@@ -23,7 +23,7 @@ export function RefusedScore({ tournament, edit, refusal, onSettle }: RefusedSco
   if (refusal.kind === "no-match") {
     return (
       <Dialog title={edit.score ? `Счёт ${points(edit.score)} не внесён` : "Счёт не стёрт"} note={place} onClose={() => onSettle(false)}>
-        <p className="sheet__text">Организатор изменил состав раунда, и матча «{pairs}» в нём больше нет.</p>
+        <p className="sheet__text">Состав раунда изменился, и матча «{pairs}» в нём больше нет.</p>
         <div className="sheet__actions">
           <button type="button" className="btn btn--primary" onClick={() => onSettle(false)}>
             Понятно

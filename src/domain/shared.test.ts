@@ -2,13 +2,13 @@ import { describe, expect, it } from "vitest";
 import { type Edit, type ScoreEdit, applyEdit, findMatch, mayEdit, parseEdit } from "./shared";
 import { addRound, createTournament, deactivatePlayer, removePlayer, reshuffleRound, setScore } from "./tournament";
 import { seededRng } from "./rng";
-import type { Tournament } from "./types";
+import type { Format, Tournament } from "./types";
 
-const start = (players = 8, courts = 2, rounds = 4): Tournament =>
+const start = (players = 8, courts = 2, rounds = 4, format: Format = "americano"): Tournament =>
   createTournament(
     {
       name: "Суббота",
-      format: "americano",
+      format,
       courts: Array.from({ length: courts }, (_, i) => `Корт ${i + 1}`),
       players: Array.from({ length: players }, (_, i) => ({ name: `Игрок ${i + 1}`, rating: 3.5 })),
       rounds,
@@ -108,10 +108,10 @@ describe("общий ввод счёта", () => {
     expect(undone.outcome).toEqual({ kind: "applied", kept: [4] });
   });
 
-  it("сходится при любом порядке прихода: ни один счёт не теряется", () => {
+  it.each(["americano", "mix"] as const)("%s сходится при любом порядке прихода: ни один счёт не теряется", (format) => {
     for (let seed = 0; seed < 200; seed++) {
       const rng = seededRng(seed);
-      const seen = start(8 + (seed % 5), 2, 5);
+      const seen = start(8 + (seed % 5), 2, 5, format);
       let server = seen;
       const accepted = new Map<string, string>();
       for (let step = 0; step < 12; step++) {

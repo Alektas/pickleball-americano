@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { type Saved, decideLink, decodeShare, parseSaved } from "../domain/codec";
-import { applyEdit, findMatch } from "../domain/shared";
-import { createTournament, defaultRound, drawsRoundByRound } from "../domain/tournament";
+import { adaptedRound, applyEdit, findMatch } from "../domain/shared";
+import { createTournament, defaultRound, drawsRoundByRound, hasScoreAfter } from "../domain/tournament";
 import type { Format, Tournament } from "../domain/types";
 import { type RoomSession, createRoom, joinRoom, roomSocket } from "../net/room-client";
 import { ROOMS_URL, type RoomLink, parseRoomHash, roomLink } from "../net/room-link";
@@ -33,6 +33,13 @@ interface Notice {
   text: string;
   /** Возвращает состояние до действия: есть только у сообщений, которые можно отменить. */
   undo?(): void;
+}
+
+/** Говорит, какие раунды микс составил заново после раунда `played`. */
+function adaptedText(played: number, rounds: number): string {
+  const first = played + 2;
+  const subject = first === rounds ? `Раунд ${rounds} составлен` : `Раунды ${first}–${rounds} составлены`;
+  return `${subject} заново по новым рейтингам.`;
 }
 
 /** Турнир из ссылки: копия на один момент или общий, к которому нужно подключиться. */
@@ -75,6 +82,8 @@ export function App() {
   });
   // Выбранный раунд хранится здесь, а не в экране раунда: от него отсчитываются замены на экране игроков.
   const [viewed, setViewed] = useState(() => (saved ? defaultRound(saved.tournament) : 0));
+  /** Турнир до того, как микс составил раунды после `played` заново. */
+  const [replaced, setReplaced] = useState<{ before: Tournament; played: number } | null>(null);
   const savedRef = useRef(saved);
   savedRef.current = saved;
   const viewedRef = useRef(viewed);
@@ -90,6 +99,8 @@ export function App() {
       // Организатор начал новый раунд мексикано: у остальных он открывается сам, если они смотрели последний.
       const watchedLast = before && viewedRef.current === before.rounds.length - 1 && last > viewedRef.current;
       if (role !== "owner" && watchedLast && drawsRoundByRound(tournament.format)) setViewed(last);
+      const adapted = before && announceAdapted(before, tournament, role === "owner");
+      if (adapted) setNotice(adapted);
     },
     onGone(role) {
       if (role !== "owner") setNotice({ text: "Общий ввод счёта закончился. На этом устройстве осталась копия турнира." });
@@ -210,6 +221,7 @@ export function App() {
       showRound: setViewed,
       apply(next, text) {
         const before = saved.tournament;
+        setReplaced(null);
         // В общем турнире отмена возвращает состав, а счёт, внесённый с других телефонов, остаётся.
         if (client) client.edit({ kind: "lineup", tournament: next });
         else setSaved({ role: saved.role, tournament: next });
@@ -219,19 +231,31 @@ export function App() {
       saveScore(round, teams, was, score) {
         const before = saved.tournament;
         const edit = { kind: "score", round, teams, was, score } as const;
+        const after = applyEdit(before, edit).tournament;
         if (client) client.edit(edit);
-        else setSaved({ role: saved.role, tournament: applyEdit(before, edit).tournament });
+        else setSaved({ role: saved.role, tournament: after });
         const undo = client ? () => client.edit({ ...edit, was: score, score: was }) : () => restore(before);
         // Стёртый счёт можно вернуть: сообщение с текстом получает кнопку отмены.
         if (score === null) setNotice({ text: "Счёт матча стёрт.", undo });
-        else setNotice(offline ? { text: "Нет связи. Счёт сохранён на этом устройстве и отправится сам." } : null);
+        else if (offline) setNotice({ text: "Нет связи. Счёт сохранён на этом устройстве и отправится сам." });
+        else setNotice(announceAdapted(before, after, saved.role === "owner"));
       },
+      replacedPairs:
+        replaced && replaced.before.id === saved.tournament.id && !hasScoreAfter(saved.tournament, replaced.played)
+          ? {
+              played: replaced.played,
+              restore() {
+                restorePairs(replaced.before);
+                setNotice({ text: "Прежние пары возвращены." });
+              },
+            }
+          : null,
       isWaiting: (round, match) =>
         waiting.some((edit) => edit.round === round && findMatch(saved.tournament, round, edit.teams) === match),
       say: (text) => setNotice({ text }),
     };
     // Состояние общего турнира меняется вместе с saved, кроме очереди и связи: они перечислены отдельно.
-  }, [saved, viewed, client, client?.session, offline]);
+  }, [saved, viewed, client, client?.session, offline, replaced]);
 
   /** Отмена на своём турнире возвращает его целиком. */
   function restore(before: Tournament) {
@@ -239,6 +263,23 @@ export function App() {
     if (!current) return;
     // Номер правки только растёт, иначе ссылка с отменённым состоянием выглядела бы новее текущего.
     setSaved({ role: current.role, tournament: { ...before, rev: current.tournament.rev + 1 } });
+  }
+
+  /** Если счёт изменил следующие раунды микса, готовит сообщение об этом; вернуть прежние пары может организатор. */
+  function announceAdapted(before: Tournament, after: Tournament, owner: boolean): Notice | null {
+    const played = adaptedRound(before, after);
+    if (played === null) return null;
+    if (owner) setReplaced({ before, played });
+    return { text: adaptedText(played, after.rounds.length), undo: owner ? () => restorePairs(before) : undefined };
+  }
+
+  /** Возвращает прежние пары, а внесённый счёт оставляет. */
+  function restorePairs(before: Tournament) {
+    const edit = { kind: "lineup", tournament: before } as const;
+    const current = savedRef.current;
+    setReplaced(null);
+    if (clientRef.current) clientRef.current.edit(edit);
+    else if (current) setSaved({ role: current.role, tournament: applyEdit(current.tournament, edit).tournament });
   }
 
   /** Включает общий ввод: турнир отправляется на сервер, а устройство остаётся устройством организатора. */

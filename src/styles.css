@@ -405,6 +405,19 @@ button:disabled {
   margin: 0 var(--s1) var(--s3);
 }
 
+/* Кнопка внутри строки: область нажатия выше текста, но строку не раздвигает. */
+.hint__action {
+  margin: calc(-1 * var(--s3)) calc(-1 * var(--s2));
+  padding: var(--s3) var(--s2);
+  border: 0;
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
 /* Предупреждение о том, к какому раунду применятся изменения состава. */
 .notice {
   display: grid;
